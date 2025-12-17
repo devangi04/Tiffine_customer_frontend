@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "413106420772",
+    "project_id": "tiffine-customer",
+    "storage_bucket": "tiffine-customer.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:413106420772:android:2ee5ab62f6ac283cf7acb1",
+        "android_client_info": {
+          "package_name": "com.triospheretech.tiffinecustomer"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDOe_DylmSBvWDwymv9m9QUTrRguEmN--8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

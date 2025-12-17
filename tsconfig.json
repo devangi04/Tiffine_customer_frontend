@@ -1,0 +1,17 @@
+{
+  "extends": "expo/tsconfig.base",
+  "compilerOptions": {
+    "strict": true,
+    "paths": {
+      "@/*": ["./*"],
+      "@env": ["./app/types/env.d.ts"]  // Add this line
+    },
+    "typeRoots": ["./app/types"]  // Add this line
+  },
+  "include": [
+    "**/*.ts",
+    "**/*.tsx",
+    "../welcome.tsx",
+    "app/types/env.d.ts"  // Add this line
+  ]
+}
