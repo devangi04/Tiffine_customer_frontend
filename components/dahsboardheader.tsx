@@ -29,8 +29,8 @@ const DashboardHeader: React.FC<DashboardHeaderProps> = ({ onSearch }) => {
       
       <View style={styles.headerContent}>
         <View>
-          <Text style={styles.greeting}>Welcome back</Text>
-          <Text style={styles.userName}>{customerName}!</Text>
+          <Text weight="bold" style={styles.greeting}>Welcome back</Text>
+          <Text weight="bold" style={styles.userName}>{customerName}!</Text>
         </View>
         <TouchableOpacity 
           style={styles.profileIcon}

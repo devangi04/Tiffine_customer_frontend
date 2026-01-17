@@ -3,15 +3,23 @@
   "compilerOptions": {
     "strict": true,
     "paths": {
-      "@/*": ["./*"],
-      "@env": ["./app/types/env.d.ts"]  // Add this line
+      "@/*": [
+        "./*"
+      ],
+      "@env": [
+        "./app/types/env.d.ts"
+      ]
     },
-    "typeRoots": ["./app/types"]  // Add this line
+    "typeRoots": [
+      "./app/types"
+    ]
   },
   "include": [
     "**/*.ts",
     "**/*.tsx",
     "../welcome.tsx",
-    "app/types/env.d.ts"  // Add this line
+    "app/types/env.d.ts",
+    ".expo/types/**/*.ts",
+    "expo-env.d.ts"
   ]
 }

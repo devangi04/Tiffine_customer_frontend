@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   FlatList,
@@ -10,6 +10,9 @@ import {
   Dimensions,
   Animated,
   RefreshControl,
+  Platform,
+  StatusBar,
+  Pressable,
 } from 'react-native';
 import { useDispatch, useSelector } from 'react-redux';
 import { RootState, AppDispatch } from '../app/store/store';
@@ -17,11 +20,13 @@ import { fetchResponseHistory, resetResponseHistory } from '../app/store/slices/
 import { fetchMenuByDate } from '../app/store/slices/sentmenuslice';
 import dayjs from 'dayjs';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Smartphone, Laptop, MessageCircle, X, Utensils, Clock } from 'lucide-react-native';
+import { Smartphone, Laptop, MessageCircle, X, Utensils, Clock, Send } from 'lucide-react-native';
 import { Text } from '@/components/ui/ztext';
-const { height: SCREEN_HEIGHT } = Dimensions.get('window');
+const { height: SCREEN_HEIGHT, width: SCREEN_WIDTH } = Dimensions.get('window');
 import { DashboardLoading, DashboardCardLoading } from '@/components/loading';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { BlurView } from 'expo-blur';
+
 export default function HistoryScreen({ }: any) {
   const dispatch = useDispatch<AppDispatch>();
   const { 
@@ -37,20 +42,22 @@ export default function HistoryScreen({ }: any) {
   );
 
   const [selectedResponse, setSelectedResponse] = useState<any>(null);
-  const [isModalVisible, setIsModalVisible] = useState(false);
   const [selectedMealType, setSelectedMealType] = useState<'all' | 'lunch' | 'dinner'>('all');
-  const [modalContentHeight, setModalContentHeight] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
-  const slideAnim = useState(new Animated.Value(SCREEN_HEIGHT))[0];
-  const fadeAnim = useState(new Animated.Value(0))[0];
+  
+  // Instagram-style modal state
+  const [isOverlayVisible, setIsOverlayVisible] = useState(false);
+  const overlayOpacity = useRef(new Animated.Value(0)).current;
+  const cardScale = useRef(new Animated.Value(0.8)).current;
+
+  const insets = useSafeAreaInsets();
 
   // Get provider meal service preferences
   const servesLunch = providerPreferences?.mealService?.lunch?.enabled || false;
   const servesDinner = providerPreferences?.mealService?.dinner?.enabled || false;
   const servesOnlyLunch = servesLunch && !servesDinner;
   const servesOnlyDinner = !servesLunch && servesDinner;
-  const servesBoth = servesLunch && servesDinner;
-const insets = useSafeAreaInsets();
+
   // Filter available meal types based on provider preferences
   const getAvailableMealTypes = () => {
     const types = ['all' as const];
@@ -61,40 +68,40 @@ const insets = useSafeAreaInsets();
 
   const availableMealTypes = getAvailableMealTypes();
 
-  // Initial load
+  // Initial load - only once when screen mounts
   useEffect(() => {
-    if (currentCustomer?._id) {
+    if (currentCustomer?._id && (!responseHistory || responseHistory.length === 0)) {
       loadInitialHistory();
     }
-  }, [currentCustomer, selectedMealType]);
+  }, [currentCustomer]);
 
   const loadInitialHistory = useCallback(() => {
     if (currentCustomer?._id) {
       dispatch(fetchResponseHistory({ 
         customerId: currentCustomer._id,
-        mealType: selectedMealType === 'all' ? undefined : selectedMealType,
+        // Load all meals initially
         loadMore: false
       }));
     }
-  }, [currentCustomer, selectedMealType]);
+  }, [currentCustomer]);
 
-  // Load more function
+  // Load more function - load all meals when paginating
   const loadMoreHistory = useCallback(() => {
     if (
       currentCustomer?._id &&
-      responseHistoryPagination.hasMore &&
-      !responseHistoryPagination.loadingMore &&
+      responseHistoryPagination?.hasMore &&
+      !responseHistoryPagination?.loadingMore &&
       !responseLoading
     ) {
       dispatch(fetchResponseHistory({ 
         customerId: currentCustomer._id,
-        mealType: selectedMealType === 'all' ? undefined : selectedMealType,
+        // Load all meals when paginating
         loadMore: true
       }));
     }
-  }, [currentCustomer, selectedMealType, responseHistoryPagination, responseLoading]);
+  }, [currentCustomer, responseHistoryPagination, responseLoading]);
 
-  // Pull to refresh
+  // Pull to refresh - refresh all data
   const onRefresh = useCallback(() => {
     setRefreshing(true);
     dispatch(resetResponseHistory());
@@ -113,6 +120,7 @@ const insets = useSafeAreaInsets();
           mealType: response.mealType
         })).unwrap();
       } catch (error) {
+        console.error('Error fetching menu:', error);
       }
     }
     
@@ -120,16 +128,20 @@ const insets = useSafeAreaInsets();
   };
 
   const openModal = () => {
-    setIsModalVisible(true);
+    setIsOverlayVisible(true);
+    overlayOpacity.setValue(0);
+    cardScale.setValue(0.8);
+
     Animated.parallel([
-      Animated.timing(fadeAnim, {
+      Animated.timing(overlayOpacity, {
         toValue: 1,
         duration: 300,
         useNativeDriver: true,
       }),
-      Animated.timing(slideAnim, {
-        toValue: 0,
-        duration: 300,
+      Animated.spring(cardScale, {
+        toValue: 1,
+        tension: 100,
+        friction: 8,
         useNativeDriver: true,
       }),
     ]).start();
@@ -137,47 +149,49 @@ const insets = useSafeAreaInsets();
 
   const closeModal = () => {
     Animated.parallel([
-      Animated.timing(fadeAnim, {
+      Animated.timing(overlayOpacity, {
         toValue: 0,
         duration: 250,
         useNativeDriver: true,
       }),
-      Animated.timing(slideAnim, {
-        toValue: SCREEN_HEIGHT,
+      Animated.timing(cardScale, {
+        toValue: 0.8,
         duration: 250,
         useNativeDriver: true,
       }),
     ]).start(() => {
-      setIsModalVisible(false);
+      setIsOverlayVisible(false);
       setSelectedResponse(null);
-      setModalContentHeight(0);
-      slideAnim.setValue(SCREEN_HEIGHT);
-      fadeAnim.setValue(0);
     });
   };
 
-  // Filter responses based on provider preferences
-  const filterResponsesByPreferences = (responses: any[]) => {
+  // Filter responses based on provider preferences AND selected meal type
+  const filterResponses = (responses: any[]) => {
     if (!responses || !Array.isArray(responses)) return [];
     
     return responses.filter(response => {
-      // If provider only serves lunch, filter out dinner responses
+      // Apply provider preferences filter
       if (servesOnlyLunch && response.mealType?.toLowerCase() === 'dinner') {
         return false;
       }
-      // If provider only serves dinner, filter out lunch responses
       if (servesOnlyDinner && response.mealType?.toLowerCase() === 'lunch') {
         return false;
       }
+      
+      // Apply selected meal type filter
+      if (selectedMealType !== 'all') {
+        return response.mealType?.toLowerCase() === selectedMealType.toLowerCase();
+      }
+      
       return true;
     });
   };
 
-  const filteredResponses = filterResponsesByPreferences(responseHistory || []);
+  const filteredResponses = filterResponses(responseHistory || []);
 
   // Render footer with loading indicator
   const renderFooter = () => {
-    if (!responseHistoryPagination.loadingMore) return null;
+    if (!responseHistoryPagination?.loadingMore) return null;
     
     return (
       <View style={styles.footerLoader}>
@@ -187,70 +201,24 @@ const insets = useSafeAreaInsets();
     );
   };
 
-  // Calculate modal height based on content
-  const getModalHeight = () => {
-    const MIN_HEIGHT = 200;
-    const MAX_HEIGHT = SCREEN_HEIGHT * 0.7;
-    
-    if (modalContentHeight === 0) {
-      return 'auto';
-    }
-    
-    const calculatedHeight = modalContentHeight + 100;
-    return Math.min(Math.max(calculatedHeight, MIN_HEIGHT), MAX_HEIGHT);
-  };
-
-  // Measure content height
-  const handleContentSizeChange = (contentWidth: number, contentHeight: number) => {
-    setModalContentHeight(contentHeight);
-  };
-
-  // Meal Type Filter Component
-  const MealTypeFilter = () => (
-    <View style={styles.filterSection}>
-      <Text style={styles.filterTitle}>
-        {servesOnlyLunch ? 'Lunch History' : 
-         servesOnlyDinner ? 'Dinner History' : 
-         'Response History'}
-      </Text>
-      <View style={styles.filterButtons}>
-        {availableMealTypes.map((type) => (
-          <TouchableOpacity
-            key={type}
-            style={[
-              styles.filterButton,
-              selectedMealType === type && styles.filterButtonSelected
-            ]}
-            onPress={() => {
-              setSelectedMealType(type);
-              dispatch(resetResponseHistory());
-            }}
-          >
-            <Text style={[
-              styles.filterButtonText,
-              selectedMealType === type && styles.filterButtonTextSelected
-            ]}>
-              {type === 'all' ? 'All Meals' : type.charAt(0).toUpperCase() + type.slice(1)}
-            </Text>
-          </TouchableOpacity>
-        ))}
-      </View>
-      {servesOnlyLunch && (
-        <Text style={styles.providerNote}>
-          Your provider serves lunch only
-        </Text>
-      )}
-      {servesOnlyDinner && (
-        <Text style={styles.providerNote}>
-          Your provider serves dinner only
-        </Text>
-      )}
-    </View>
-  );
-
-  // Helper functions (keep existing)
+  // Helper functions
   const getStatusColor = (status: string) => {
-    switch (status.toLowerCase()) {
+    switch (status?.toLowerCase()) {
+      case 'accepted':
+      case 'yes':
+        return '#10b981';
+      case 'declined':
+      case 'no':
+        return '#ef4444';
+      case 'pending':
+        return '#f59e0b';
+      default:
+        return '#64748b';
+    }
+  };
+
+  const getStatusGradient = (status: string) => {
+    switch (status?.toLowerCase()) {
       case 'accepted':
       case 'yes':
         return ['#10b981', '#059669'];
@@ -264,23 +232,8 @@ const insets = useSafeAreaInsets();
     }
   };
 
-  const getStatusIcon = (status: string) => {
-    switch (status.toLowerCase()) {
-      case 'accepted':
-      case 'yes':
-        return '✓';
-      case 'declined':
-      case 'no':
-        return '✕';
-      case 'pending':
-        return '⏱';
-      default:
-        return '•';
-    }
-  };
-
   const getDisplayStatus = (status: string) => {
-    switch (status.toLowerCase()) {
+    switch (status?.toLowerCase()) {
       case 'accepted':
         return 'YES';
       case 'declined':
@@ -288,20 +241,7 @@ const insets = useSafeAreaInsets();
       case 'pending':
         return 'PENDING';
       default:
-        return status.toUpperCase();
-    }
-  };
-
-  const getSourceIcon = (source: string) => {
-    switch (source.toLowerCase()) {
-      case 'manual':
-        return <Smartphone size={14} color="#64748b" />;
-      case 'web':
-        return <Laptop size={14} color="#64748b" />;
-      case 'whatsapp':
-        return <MessageCircle size={14} color="#64748b" />;
-      default:
-        return <Smartphone size={14} color="#64748b" />;
+        return status?.toUpperCase() || 'UNKNOWN';
     }
   };
 
@@ -316,9 +256,14 @@ const insets = useSafeAreaInsets();
     }
   };
 
-  // Get appropriate empty state message based on provider preferences
+  // Get appropriate empty state message based on provider preferences and filter
   const getEmptyStateMessage = () => {
-    if (servesOnlyLunch) {
+    if (selectedMealType !== 'all') {
+      return {
+        title: `No ${selectedMealType.charAt(0).toUpperCase() + selectedMealType.slice(1)} History Yet`,
+        text: `Your ${selectedMealType} response history will appear here once you start responding to ${selectedMealType} menus`
+      };
+    } else if (servesOnlyLunch) {
       return {
         title: 'No Lunch History Yet',
         text: 'Your lunch response history will appear here once you start responding to lunch menus'
@@ -338,7 +283,7 @@ const insets = useSafeAreaInsets();
 
   const emptyState = getEmptyStateMessage();
 
-  if (responseLoading && !refreshing) {
+  if (responseLoading && !refreshing && (!responseHistory || responseHistory.length === 0)) {
     return (
       <DashboardLoading 
         title="Loading your history..."
@@ -347,8 +292,280 @@ const insets = useSafeAreaInsets();
     );
   }
 
+  // Instagram-style modal render function
+  const renderInstagramStyleModal = () => {
+    if (!isOverlayVisible || !selectedResponse) return null;
+
+    const menuDate = dayjs(selectedResponse.menuDate).format('dddd, MMMM D, YYYY');
+    const responseTime = dayjs(selectedResponse.responseReceivedAt).format('hh:mm A');
+    const statusColor = getStatusColor(selectedResponse.status);
+    const mealTypeColor = getMealTypeColor(selectedResponse.mealType);
+    const statusGradient = getStatusGradient(selectedResponse.status);
+
+    const renderModalContent = () => (
+      <Pressable style={styles.overlayPressable} onPress={closeModal}>
+        <View style={styles.overlayContainer}>
+          <Animated.View style={[styles.centeredCardContainer]}>
+            <Pressable onPress={(e) => e.stopPropagation()}>
+              <Animated.View style={[
+                styles.overlayMenuCard,
+                Platform.OS === 'android' && styles.androidOverlayCard,
+                { 
+                  transform: [{ scale: cardScale }], 
+                  opacity: overlayOpacity 
+                }
+              ]}>
+                <ScrollView 
+                  style={styles.cardScrollView} 
+                  showsVerticalScrollIndicator={false}
+                  bounces={false}
+                >
+                  {/* Header Section */}
+                  <View style={styles.modalHeaderSection}>
+                    <View style={styles.modalHeaderRow}>
+                      <View style={styles.modalTitleContainer}>
+                        <Text weight="bold" style={styles.modalTitle}>
+                          {menuDate}
+                        </Text>
+                        <View style={styles.modalSubtitleRow}>
+                          <View style={[
+                            styles.modalMealTypeBadge,
+                            { backgroundColor: mealTypeColor }
+                          ]}>
+                            <Utensils size={14} color="#fff" />
+                            <Text weight="bold" style={styles.modalMealTypeText}>
+                              {selectedResponse.mealType?.toUpperCase() || 'MEAL'}
+                            </Text>
+                          </View>
+                          <LinearGradient
+                            colors={statusGradient}
+                            start={{ x: 0, y: 0 }}
+                            end={{ x: 1, y: 0 }}
+                            style={styles.modalStatusBadge}
+                          >
+                            <Text weight="bold" style={styles.modalStatusText}>
+                              {getDisplayStatus(selectedResponse.status)}
+                            </Text>
+                          </LinearGradient>
+                        </View>
+                      </View>
+                    </View>
+
+                    <View style={styles.modalInfoRow}>
+                      <View style={styles.modalInfoItem}>
+                        <Clock size={14} color="#64748b" />
+                        <Text style={styles.modalInfoText}>
+                          {responseTime}
+                        </Text>
+                      </View>
+                      {selectedResponse.source && (
+                        <View style={styles.modalInfoItem}>
+                          {selectedResponse.source.toLowerCase() === 'manual' ? (
+                            <Smartphone size={14} color="#64748b" />
+                          ) : selectedResponse.source.toLowerCase() === 'web' ? (
+                            <Laptop size={14} color="#64748b" />
+                          ) : (
+                            <MessageCircle size={14} color="#64748b" />
+                          )}
+                          <Text style={styles.modalInfoText}>
+                            {selectedResponse.source}
+                          </Text>
+                        </View>
+                      )}
+                    </View>
+                  </View>
+
+                  <View style={styles.divider} />
+
+                  {/* Menu Content Section */}
+                  <View style={styles.menuContentSection}>
+                    <Text weight="bold" style={styles.sectionTitle}>
+                      Menu Details
+                    </Text>
+                    
+                    {(servesOnlyLunch || servesOnlyDinner) && (
+                      <View style={styles.providerServiceNote}>
+                        <Text style={styles.providerServiceNoteText}>
+                          {servesOnlyLunch ? 'Lunch Only Service' : 'Dinner Only Service'}
+                        </Text>
+                      </View>
+                    )}
+
+                    <View style={styles.menuItemsContainer}>
+                      {menuLoading ? (
+                        <DashboardCardLoading 
+                          title="Loading menu..."
+                          subtitle="Getting menu details"
+                        />
+                      ) : menuData?.items && menuData.items.length > 0 ? (
+                        menuData.items.map((category: any, index: number) => (
+                          <View key={category.categoryId || index} style={styles.menuCategoryItem}>
+                            <View style={styles.categoryHeader}>
+                              <View style={[styles.categoryDot, { backgroundColor: mealTypeColor }]} />
+                              <Text weight="bold" style={styles.categoryTitle}>
+                                {category.categoryName?.toUpperCase() || 'CATEGORY'}
+                              </Text>
+                            </View>
+                            <Text style={styles.dishNames}>
+                              {category.dishes
+                                .map(dish => dish.description ? `${dish.dishName} (${dish.description})` : dish.dishName)
+                                .join(', ')}
+                            </Text>
+                            
+                            {index < menuData.items.length - 1 && (
+                              <View style={styles.menuItemDivider} />
+                            )}
+                          </View>
+                        ))
+                      ) : (
+                        <View style={styles.noMenuContainer}>
+                          <Text style={styles.noMenuIcon}>🍱</Text>
+                          <Text weight="bold" style={styles.noMenuTitle}>No Menu Available</Text>
+                          <Text style={styles.noMenuText}>
+                            No menu was recorded for this {selectedResponse.mealType}
+                          </Text>
+                          {(servesOnlyLunch || servesOnlyDinner) && (
+                            <Text style={styles.providerServiceInfo}>
+                              {servesOnlyLunch 
+                                ? 'Your provider serves lunch only' 
+                                : 'Your provider serves dinner only'
+                              }
+                            </Text>
+                          )}
+                        </View>
+                      )}
+                    </View>
+
+                    {/* {menuData?.items?.some((category: any) => 
+                      category.dishes.some((dish: any) => dish.description)
+                    ) && (
+                      <View style={styles.specialNotes}>
+                        <Text style={styles.specialNotesText}>
+                          📝 Includes special preparations and fresh ingredients
+                        </Text>
+                      </View>
+                    )} */}
+                  </View>
+                </ScrollView>
+              </Animated.View>
+            </Pressable>
+          </Animated.View>
+
+          <Animated.View style={styles.buttonsBelowCard}>
+            <View style={styles.bottomButtonsRow}>
+              <TouchableOpacity 
+                style={[
+                  styles.bottomButton, 
+                  styles.cancelButton,
+                  Platform.OS === 'android' && styles.androidBottomButton
+                ]}
+                onPress={closeModal}
+                activeOpacity={0.7}
+              >
+                <X size={20} color="#ef4444" />
+                <Text color='#ef4444' style={styles.bottomButtonText}>Close</Text>
+              </TouchableOpacity>
+
+              {/* <TouchableOpacity 
+                style={[
+                  styles.bottomButton, 
+                  styles.shareButton,
+                  Platform.OS === 'android' && styles.androidBottomButton
+                ]}
+                onPress={() => {
+                  // Add share functionality here
+                  console.log('Share menu');
+                }}
+                activeOpacity={0.7}
+              >
+                <Send size={20} color="#3B82F6" />
+                <Text color='#3B82F6' style={styles.bottomButtonText}>Share</Text>
+              </TouchableOpacity> */}
+            </View>
+          </Animated.View>
+        </View>
+      </Pressable>
+    );
+
+    return (
+      <Modal
+        visible={isOverlayVisible}
+        animationType="none"
+        transparent={true}
+        statusBarTranslucent={true}
+        onRequestClose={closeModal}
+        {...(Platform.OS === 'android' && {
+          hardwareAccelerated: true,
+          presentationStyle: 'overFullScreen'
+        })}
+      >
+        {Platform.OS === 'android' ? (
+          <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0, 0, 0, 0.8)' }]}>
+            <StatusBar backgroundColor="rgba(0, 0, 0, 0.8)" barStyle="light-content" />
+            <Animated.View style={[
+              styles.androidOverlayBackground,
+              { opacity: overlayOpacity }
+            ]}>
+              {renderModalContent()}
+            </Animated.View>
+          </View>
+        ) : (
+          <BlurView intensity={30} tint="systemMaterialDark" style={StyleSheet.absoluteFill}>
+            <StatusBar barStyle="light-content" />
+            <Animated.View style={[styles.overlayBackground, { opacity: overlayOpacity }]}>
+              {renderModalContent()}
+            </Animated.View>
+          </BlurView>
+        )}
+      </Modal>
+    );
+  };
+
+  // Meal Type Filter Component
+  const MealTypeFilter = () => (
+    <View style={styles.filterSection}>
+      <Text weight="bold" style={styles.filterTitle}>
+        {servesOnlyLunch ? 'Lunch History' : 
+         servesOnlyDinner ? 'Dinner History' : 
+         'Response History'}
+      </Text>
+      <View style={styles.filterButtons}>
+        {availableMealTypes.map((type) => (
+          <TouchableOpacity
+            key={type}
+            style={[
+              styles.filterButton,
+              selectedMealType === type && styles.filterButtonSelected
+            ]}
+            onPress={() => {
+              // Only change the filter state, don't reset or reload
+              setSelectedMealType(type);
+            }}
+          >
+            <Text weight="bold" style={[
+              styles.filterButtonText,
+              selectedMealType === type && styles.filterButtonTextSelected
+            ]}>
+              {type === 'all' ? 'All ' : type.charAt(0).toUpperCase() + type.slice(1)}
+            </Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+      {servesOnlyLunch && (
+        <Text weight="bold" style={styles.providerNote}>
+          Your provider serves lunch only
+        </Text>
+      )}
+      {servesOnlyDinner && (
+        <Text weight="bold" style={styles.providerNote}>
+          Your provider serves dinner only
+        </Text>
+      )}
+    </View>
+  );
+
   return (
-   <View style={[styles.container, { paddingBottom: insets.bottom + 20 }]}>
+    <View style={[styles.container, { paddingBottom: insets.bottom + 20 }]}>
       <FlatList
         data={filteredResponses}
         keyExtractor={(item) => item._id}
@@ -368,7 +585,9 @@ const insets = useSafeAreaInsets();
           />
         }
         onEndReached={loadMoreHistory}
-        onEndReachedThreshold={0.3} // Load more when 30% from bottom
+        onEndReachedThreshold={0.3}
+        // Add this to trigger re-render when filter changes
+        extraData={selectedMealType}
         renderItem={({ item, index }) => (
           <TouchableOpacity 
             style={styles.card}
@@ -379,7 +598,7 @@ const insets = useSafeAreaInsets();
               <View
                 style={[
                   styles.timelineDot,
-                  { backgroundColor: getStatusColor(item.status)[0] },
+                  { backgroundColor: getStatusColor(item.status) },
                 ]}
               />
               {index !== filteredResponses.length - 1 && (
@@ -390,7 +609,7 @@ const insets = useSafeAreaInsets();
             <View style={styles.cardInner}>
               <View style={styles.headerRow}>
                 <View style={styles.dateContainer}>
-                  <Text style={styles.dateText}>
+                  <Text weight='bold' style={styles.dateText}>
                     {dayjs(item.menuDate).format('ddd, MMM DD, YYYY')}
                   </Text>
                   <View style={[
@@ -398,27 +617,36 @@ const insets = useSafeAreaInsets();
                     { backgroundColor: getMealTypeColor(item.mealType) }
                   ]}>
                     <Utensils size={10} color="#fff" />
-                    <Text style={styles.mealTypeText}>
+                    <Text weight='bold' style={styles.mealTypeText}>
                       {item.mealType?.toUpperCase() || 'MEAL'}
                     </Text>
                   </View>
                 </View>
 
                 <LinearGradient
-                  colors={getStatusColor(item.status)}
+                  colors={getStatusGradient(item.status)}
                   start={{ x: 0, y: 0 }}
                   end={{ x: 1, y: 0 }}
                   style={styles.statusBadge}
                 >
-                  <Text style={styles.statusIcon}>{getStatusIcon(item.status)}</Text>
-                  <Text style={styles.statusText}>{getDisplayStatus(item.status)}</Text>
+                  <Text weight='bold' style={styles.statusText}>
+                    {getDisplayStatus(item.status)}
+                  </Text>
                 </LinearGradient>
               </View>
 
               <View style={styles.footerRow}>
                 <View style={styles.sourceRow}>
-                  {getSourceIcon(item.source)}
-                  <Text style={styles.sourceText}>{item.source}</Text>
+                  {item.source?.toLowerCase() === 'manual' ? (
+                    <Smartphone size={12} color="#64748b" />
+                  ) : item.source?.toLowerCase() === 'web' ? (
+                    <Laptop size={12} color="#64748b" />
+                  ) : (
+                    <MessageCircle size={12} color="#64748b" />
+                  )}
+                  <Text style={styles.sourceText}>
+                    {item.source || 'Manual'}
+                  </Text>
                 </View>
                 <View style={styles.timeRow}>
                   <Clock size={12} color="#64748b" />
@@ -435,13 +663,13 @@ const insets = useSafeAreaInsets();
           </TouchableOpacity>
         )}
         ListEmptyComponent={
-          !responseLoading && (
+          !responseLoading && !refreshing && (
             <View style={styles.emptyContainer}>
               <View style={styles.emptyCard}>
                 <View style={styles.emptyIconContainer}>
                   <Text style={styles.emptyIcon}>📋</Text>
                 </View>
-                <Text style={styles.emptyTitle}>{emptyState.title}</Text>
+                <Text weight="bold" style={styles.emptyTitle}>{emptyState.title}</Text>
                 <Text style={styles.emptyText}>
                   {emptyState.text}
                 </Text>
@@ -461,154 +689,18 @@ const insets = useSafeAreaInsets();
         }
       />
 
-      {/* Compact Animated Modal - Keep existing modal code */}
-          <Modal
-        visible={isModalVisible}
-        animationType="none"
-        transparent={true}
-        onRequestClose={closeModal}
-      >
-        <Animated.View style={[styles.modalOverlay, { opacity: fadeAnim }]}>
-          <TouchableOpacity 
-            style={styles.modalBackdrop}
-            activeOpacity={1}
-            onPress={closeModal}
-          />
-          <Animated.View 
-            style={[
-              styles.modalContainer,
-              { 
-                transform: [{ translateY: slideAnim }] 
-              }
-            ]}
-          >
-            {selectedResponse && (
-              <>
-                {/* Modal Header */}
-                <View style={styles.modalHeader}>
-                  <View style={styles.modalTitleContainer}>
-                    <Text style={styles.modalTitle}>
-                      {dayjs(selectedResponse.menuDate).format('dddd, MMMM D, YYYY')}
-                    </Text>
-                    <View style={styles.modalSubtitle}>
-                      <View style={[
-                        styles.modalMealTypeBadge,
-                        { backgroundColor: getMealTypeColor(selectedResponse.mealType) }
-                      ]}>
-                        <Utensils size={14} color="#fff" />
-                        <Text style={styles.modalMealTypeText}>
-                          {selectedResponse.mealType?.toUpperCase() || 'MEAL'}
-                        </Text>
-                      </View>
-                      <View style={[
-                        styles.modalStatusBadge,
-                        { backgroundColor: getStatusColor(selectedResponse.status)[0] }
-                      ]}>
-                        <Text style={styles.modalStatusText}>
-                          {getDisplayStatus(selectedResponse.status)}
-                        </Text>
-                      </View>
-                    </View>
-                  </View>
-                  <TouchableOpacity style={styles.closeButton} onPress={closeModal}>
-                    <X size={24} color="#64748b" />
-                  </TouchableOpacity>
-                </View>
-
-                {/* Menu Content */}
-                <ScrollView 
-                  style={[styles.menuScroll, { maxHeight: SCREEN_HEIGHT * 0.7 }]}
-                  showsVerticalScrollIndicator={false}
-                  contentContainerStyle={styles.menuScrollContent}
-                  onContentSizeChange={handleContentSizeChange}
-                  bounces={false}
-                >
-                  <View style={styles.menuCardContainer}>
-                    <View style={styles.menuCard}>
-                      <View style={styles.menuHeader}>
-                        <View style={styles.menuTitleContainer}>
-                          <Text style={styles.menuName}>Menu Details</Text>
-                          {(servesOnlyLunch || servesOnlyDinner) && (
-                            <Text style={styles.providerServiceNote}>
-                              {servesOnlyLunch ? 'Lunch Only Service' : 'Dinner Only Service'}
-                            </Text>
-                          )}
-                        </View>
-                      </View>
-                      
-                      <View style={styles.menuItemsContainer}>
-                       {menuLoading ? (
-                         <DashboardCardLoading 
-                          title="Loading menu..."
-                           subtitle="Getting menu details"
-                             />
-                        ) : menuData?.items && menuData.items.length > 0 ? (
-                          menuData.items.map((category: any, index: number) => (
-                            <View key={category.categoryId || index}>
-                              <View style={styles.menuItemRow}>
-                                <Text style={styles.menuItemCategory}>
-                                  {category.categoryName.toUpperCase()}:
-                                </Text>
-                                <View style={styles.dishContainer}>
-                                  <Text style={styles.dishNames} numberOfLines={3}>
-                                    {category.dishes
-                                      .map(dish => dish.description ? `${dish.dishName} (${dish.description})` : dish.dishName)
-                                      .join(', ')}
-                                  </Text>
-                                </View>
-                              </View>
-
-                              {index < menuData.items.length - 1 && (
-                                <View style={styles.menuItemDivider} />
-                              )}
-                            </View>
-                          ))
-                        ) : (
-                          <View style={styles.noMenuContainer}>
-                            <Text style={styles.noMenuIcon}>🍱</Text>
-                            <Text style={styles.noMenuTitle}>No Menu Available</Text>
-                            <Text style={styles.noMenuText}>
-                              No menu was recorded for this {selectedResponse.mealType}
-                            </Text>
-                            {(servesOnlyLunch || servesOnlyDinner) && (
-                              <Text style={styles.providerServiceInfo}>
-                                {servesOnlyLunch 
-                                  ? 'Your provider serves lunch only' 
-                                  : 'Your provider serves dinner only'
-                                }
-                              </Text>
-                            )}
-                          </View>
-                        )}
-                      </View>
-
-                      {menuData?.items?.some((category: any) => 
-                        category.dishes.some((dish: any) => dish.description)
-                      ) && (
-                        <View style={styles.specialNotes}>
-                          <Text style={styles.specialNotesText}>
-                            📝 Includes special preparations and fresh ingredients
-                          </Text>
-                        </View>
-                      )}
-                    </View>
-                  </View>
-                </ScrollView>
-              </>
-            )}
-          </Animated.View>
-        </Animated.View>
-      </Modal>
+      {/* Instagram-style Modal */}
+      {renderInstagramStyleModal()}
     </View>
   );
 }
 
-// Add these styles to your existing StyleSheet
 const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#f8fafc',
-    paddingBottom: 40,
+    paddingTop:150,
+
   },
   loadingContainer: {
     flex: 1,
@@ -632,7 +724,6 @@ const styles = StyleSheet.create({
     marginTop: 16,
     fontSize: 16,
     color: '#64748b',
-    fontWeight: '600',
   },
   filterSection: {
     backgroundColor: '#fff',
@@ -647,14 +738,12 @@ const styles = StyleSheet.create({
   },
   filterTitle: {
     fontSize: 18,
-    fontWeight: '700',
     color: '#1e293b',
     marginBottom: 12,
   },
   providerNote: {
     fontSize: 12,
     color: '#8B5CF6',
-    fontWeight: '600',
     marginTop: 8,
     fontStyle: 'italic',
   },
@@ -675,7 +764,6 @@ const styles = StyleSheet.create({
   },
   filterButtonText: {
     fontSize: 15,
-    fontWeight: '600',
     color: '#6b7280',
   },
   filterButtonTextSelected: {
@@ -735,7 +823,6 @@ const styles = StyleSheet.create({
   },
   dateText: {
     fontSize: 14,
-    fontWeight: '600',
     color: '#0f172a',
     marginBottom: 4,
   },
@@ -750,7 +837,6 @@ const styles = StyleSheet.create({
   },
   mealTypeText: {
     fontSize: 10,
-    fontWeight: '700',
     color: '#fff',
     letterSpacing: 0.5,
   },
@@ -762,14 +848,8 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     gap: 6,
   },
-  statusIcon: {
-    fontSize: 12,
-    color: '#fff',
-    fontWeight: '700',
-  },
   statusText: {
     fontSize: 10,
-    fontWeight: '700',
     color: '#fff',
     letterSpacing: 0.5,
   },
@@ -787,7 +867,6 @@ const styles = StyleSheet.create({
   sourceText: {
     fontSize: 12,
     color: '#64748b',
-    fontWeight: '500',
     textTransform: 'capitalize',
   },
   timeRow: {
@@ -798,12 +877,10 @@ const styles = StyleSheet.create({
   timeText: {
     fontSize: 11,
     color: '#64748b',
-    fontWeight: '500',
   },
   previewText: {
     fontSize: 12,
     color: '#0C831F',
-    fontWeight: '500',
     fontStyle: 'italic',
     marginTop: 4,
   },
@@ -842,8 +919,8 @@ const styles = StyleSheet.create({
   },
   emptyTitle: {
     fontSize: 22,
-    fontWeight: '800',
     color: '#0f172a',
+     textAlign: 'center',
     marginBottom: 8,
   },
   emptyText: {
@@ -851,7 +928,6 @@ const styles = StyleSheet.create({
     color: '#64748b',
     textAlign: 'center',
     lineHeight: 22,
-    fontWeight: '500',
   },
   providerInfo: {
     marginTop: 16,
@@ -864,55 +940,102 @@ const styles = StyleSheet.create({
   providerInfoText: {
     fontSize: 13,
     color: '#6B7280',
-    fontWeight: '600',
     textAlign: 'center',
   },
-  
-  // MODAL STYLES
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
-    justifyContent: 'flex-end',
+  footerLoader: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+    gap: 12,
   },
-  modalBackdrop: {
-    flex: 1,
+  footerText: {
+    fontSize: 14,
+    color: '#64748b',
   },
-  modalContainer: {
-    backgroundColor: '#f8fafc',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    shadowColor: '#000',
-    shadowOffset: {
-      width: 0,
-      height: -2,
-    },
-    shadowOpacity: 0.25,
-    shadowRadius: 12,
-    elevation: 8,
+
+  // Instagram-style Modal Styles
+  overlayBackground: {
+    flex: 1,
+    backgroundColor: Platform.OS === 'ios' ? 'transparent' : 'rgba(0, 0, 0, 0.8)',
+  },
+  androidOverlayBackground: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    width: '100%',
+  },
+  overlayPressable: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingTop: Platform.OS === 'android' ? StatusBar.currentHeight : 0,
+  },
+  overlayContainer: {
+    flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+    paddingHorizontal: 20,
+    width: '100%',
+  },
+  centeredCardContainer: {
+    width: "100%",
+    alignItems: "center",
+    paddingHorizontal: 20,
+  },
+  overlayMenuCard: {
+    backgroundColor: '#fff',
+    borderRadius: 24,
+    width: SCREEN_WIDTH - 40,
+    maxWidth: 500,
     maxHeight: SCREEN_HEIGHT * 0.7,
+    ...Platform.select({
+      ios: {
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 12 },
+        shadowOpacity: 0.4,
+        shadowRadius: 32,
+        elevation: 12,
+      },
+      android: {
+        elevation: 4,
+      }
+    }),
+    overflow: 'hidden',
   },
-  modalHeader: {
+  androidOverlayCard: {
+    elevation: 0,
+    shadowColor: 'transparent',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0,
+    shadowRadius: 0,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.1)',
+  },
+  cardScrollView: {
+    padding: 24,
+  },
+  
+  // Modal Header
+  modalHeaderSection: {
+    marginBottom: 16,
+  },
+  modalHeaderRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
-    padding: 20,
-    borderBottomWidth: 1,
-    borderBottomColor: '#e2e8f0',
-    backgroundColor: '#fff',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
+    marginBottom: 12,
   },
   modalTitleContainer: {
     flex: 1,
-    marginRight: 16,
+    marginRight: 8,
   },
   modalTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: '#0f172a',
+    fontSize: 20,
+    color: '#1e293b',
     marginBottom: 8,
   },
-  modalSubtitle: {
+  modalSubtitleRow: {
     flexDirection: 'row',
     gap: 8,
     alignItems: 'center',
@@ -926,8 +1049,7 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   modalMealTypeText: {
-    fontSize: 11,
-    fontWeight: '700',
+    fontSize: 12,
     color: '#fff',
     letterSpacing: 0.5,
   },
@@ -937,83 +1059,82 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   modalStatusText: {
-    fontSize: 11,
-    fontWeight: '700',
+    fontSize: 12,
     color: '#fff',
   },
-  closeButton: {
-    padding: 4,
-  },
-  menuScroll: {
-    // Height will be determined by content
-  },
-  menuScrollContent: {
-    padding: 16,
-    paddingBottom: 20,
-  },
-  menuCardContainer: {
-    marginBottom: 0,
-  },
-  menuCard: {
-    backgroundColor: '#fff',
-    borderRadius: 16,
-    padding: 16,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.08,
-    shadowRadius: 12,
-    elevation: 3,
-    borderWidth: 1,
-    borderColor: 'rgba(226, 232, 240, 0.5)',
-  },
-  menuHeader: {
+  modalInfoRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
+    gap: 16,
+    marginTop: 8,
+  },
+  modalInfoItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  modalInfoText: {
+    fontSize: 13,
+    color: '#64748b',
+  },
+  
+  // Divider
+  divider: {
+    height: 1,
+    backgroundColor: '#e2e8f0',
+    marginVertical: 16,
+  },
+  
+  // Menu Content
+  menuContentSection: {
+    marginBottom: 16,
+  },
+  sectionTitle: {
+    fontSize: 18,
+    color: '#1e293b',
     marginBottom: 12,
   },
-  menuTitleContainer: {
-    flex: 1,
-    marginRight: 8,
-  },
-  menuName: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: '#1E293B',
-    marginBottom: 4,
-  },
   providerServiceNote: {
+    marginBottom: 16,
+    padding: 8,
+    backgroundColor: '#F3F4F6',
+    borderRadius: 8,
+    borderLeftWidth: 3,
+    borderLeftColor: '#8B5CF6',
+  },
+  providerServiceNoteText: {
     fontSize: 12,
-    color: '#8B5CF6',
-    fontWeight: '600',
+    color: '#6B7280',
     fontStyle: 'italic',
   },
   menuItemsContainer: {
+    marginBottom: 16,
+  },
+  menuCategoryItem: {
+    marginBottom: 12,
+  },
+  categoryHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
     marginBottom: 8,
   },
-  menuItemRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    paddingVertical: 8,
+  categoryDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    marginRight: 8,
   },
-  menuItemCategory: {
-    fontWeight: '600',
-    color: '#e71515ff',
-    fontSize: 12,
-    flex: 1,
-    textAlign: 'left',
-  },
-  dishContainer: {
-    flex: 2,
-    textAlign: 'right',
+  categoryTitle: {
+    fontSize: 14,
+    color: '#1e293b',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
   },
   dishNames: {
-    fontSize: 13,
-    color: '#0a0a0aff',
-    fontWeight: '500',
-    lineHeight: 18,
-    marginBottom: 2,
+    fontSize: 14,
+    color: '#475569',
+    lineHeight: 20,
+    marginLeft: 16,
+    marginBottom: 12,
   },
   menuItemDivider: {
     height: 1,
@@ -1021,7 +1142,7 @@ const styles = StyleSheet.create({
     marginHorizontal: 4,
   },
   specialNotes: {
-    marginTop: 8,
+    marginTop: 12,
     padding: 10,
     backgroundColor: 'rgba(12, 131, 31, 0.05)',
     borderRadius: 8,
@@ -1033,16 +1154,8 @@ const styles = StyleSheet.create({
     color: '#64748B',
     fontStyle: 'italic',
   },
-  menuLoadingContainer: {
-    alignItems: 'center',
-    padding: 30,
-  },
-  menuLoadingText: {
-    marginTop: 12,
-    fontSize: 14,
-    color: '#0C831F',
-    fontWeight: '600',
-  },
+  
+  // No Menu State
   noMenuContainer: {
     alignItems: 'center',
     padding: 30,
@@ -1053,7 +1166,6 @@ const styles = StyleSheet.create({
   },
   noMenuTitle: {
     fontSize: 16,
-    fontWeight: '700',
     color: '#0f172a',
     marginBottom: 6,
   },
@@ -1066,22 +1178,77 @@ const styles = StyleSheet.create({
   providerServiceInfo: {
     fontSize: 12,
     color: '#8B5CF6',
-    fontWeight: '600',
     marginTop: 8,
     textAlign: 'center',
     fontStyle: 'italic',
   },
-   footerLoader: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 20,
-    gap: 12,
-  },
   
-  footerText: {
-    fontSize: 14,
-    color: '#64748b',
-    fontWeight: '500',
+  // Bottom Buttons
+  buttonsBelowCard: {
+    width: SCREEN_WIDTH - 40,
+    maxWidth: 500,
+    marginTop: 16,
+    paddingHorizontal: 4,
+  },
+  bottomButtonsRow: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  bottomButton: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 16,
+    paddingHorizontal: 20,
+    gap: 8,
+    borderRadius: 16,
+    ...Platform.select({
+      ios: {
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.2,
+        shadowRadius: 8,
+      },
+      android: {},
+    }),
+  },
+  cancelButton: {
+    backgroundColor: '#ffffff',
+    ...Platform.select({
+      ios: {
+        borderWidth: 1,
+        borderColor: '#ef4444',
+      },
+      android: {
+        borderWidth: 2,
+        borderColor: '#ef4444',
+      }
+    }),
+  },
+  shareButton: {
+    backgroundColor: '#ffffff',
+    ...Platform.select({
+      ios: {
+        borderWidth: 1,
+        borderColor: '#3B82F6',
+      },
+      android: {
+        borderWidth: 2,
+        borderColor: '#3B82F6',
+      }
+    }),
+  },
+  androidBottomButton: {
+    elevation: 0,
+    shadowColor: 'transparent',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0,
+    shadowRadius: 0,
+    borderWidth: 2,
+  },
+  bottomButtonText: {
+    fontSize: 16,
+    fontWeight: "600",
   },
 });

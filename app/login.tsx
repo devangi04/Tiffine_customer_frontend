@@ -11,7 +11,8 @@ import {
   Animated,
   Dimensions,
   KeyboardAvoidingView,
-  ActivityIndicator
+  ActivityIndicator,
+  Linking // ADD THIS IMPORT
 } from 'react-native';
 import { useDispatch, useSelector } from 'react-redux';
 import { loginCustomer } from './store/slices/customerslice';
@@ -20,6 +21,11 @@ import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Text } from '@/components/ui/ztext';
+import * as Notifications from 'expo-notifications'; // ADD THIS
+import * as Device from 'expo-device'; // ADD THIS
+import AsyncStorage from '@react-native-async-storage/async-storage'; // ADD THIS
+import { setupNotificationsOnLogin } from '@/app/utils/socket';
+
 const { width } = Dimensions.get('window');
 
 // Floating Input Component (same as your AuthScreen)
@@ -163,6 +169,69 @@ const LoginScreen: React.FC = () => {
   const emailRef = useRef<TextInput>(null);
   const passwordRef = useRef<TextInput>(null);
 
+  // Check notification permission
+  const checkNotificationPermission = async () => {
+    try {
+      const { status } = await Notifications.getPermissionsAsync();
+      console.log('📱 Current notification permission:', status);
+      return status === 'granted';
+    } catch (error) {
+      console.error('❌ Error checking permission:', error);
+      return false;
+    }
+  };
+
+  // Setup notifications
+  const setupNotifications = async (userId: string) => {
+    try {
+      console.log('🔔 Setting up notifications for user:', userId);
+      
+      // First check if we have permission
+      const hasPermission = await checkNotificationPermission();
+      
+      if (!hasPermission) {
+        console.log('⚠️ No notification permission, requesting...');
+        // Show a friendly alert explaining why we need notifications
+        Alert.alert(
+          'Enable Notifications',
+          'To receive menu updates from your provider, please enable notifications.',
+          [
+            {
+              text: 'Enable',
+              onPress: async () => {
+                // Request permission
+                const { status } = await Notifications.requestPermissionsAsync();
+                if (status === 'granted') {
+                  // Call setupNotificationsOnLogin
+                  await setupNotificationsOnLogin(userId, null);
+                }
+              }
+            },
+            {
+              text: 'Later',
+              style: 'cancel'
+            }
+          ]
+        );
+        return false;
+      }
+      
+      // We have permission, setup notifications
+      const notificationSetup = await setupNotificationsOnLogin(userId, null);
+      
+      if (notificationSetup) {
+        console.log('✅ Notifications setup successful');
+        return true;
+      } else {
+        console.log('⚠️ Notifications setup returned null');
+        return false;
+      }
+    } catch (error) {
+      console.error('❌ Error setting up notifications:', error);
+      return false;
+    }
+  };
+
   // Enhanced auto-focus navigation
   const focusNextField = (nextRef: React.RefObject<TextInput>) => {
     setTimeout(() => {
@@ -170,34 +239,159 @@ const LoginScreen: React.FC = () => {
     }, 50);
   };
 
-  const handleLogin = async () => {
+// In LoginScreen.js, update the handleLogin function:
+
+const handleLogin = async () => {
+  if (!email || !password) {
+    Alert.alert('Error', 'Please enter both email and password');
+    return;
+  }
+
+  if (!/^\S+@\S+\.\S+$/.test(email)) {
+    Alert.alert('Error', 'Please enter a valid email address');
+    return;
+  }
+
+  setIsSubmitted(true);
   
+  try {
+    const result = await dispatch(loginCustomer({ 
+      email: email.trim().toLowerCase(), 
+      password: password.trim() 
+    })).unwrap();
     
-    if (!email || !password) {
-      Alert.alert('Error', 'Please enter both email and password');
-      return;
-    }
-
-    if (!/^\S+@\S+\.\S+$/.test(email)) {
-      Alert.alert('Error', 'Please enter a valid email address');
-      return;
-    }
-
-    setIsSubmitted(true);
-    
-    try {
-      const result = await dispatch(loginCustomer({ 
-        email: email.trim().toLowerCase(), 
-        password: password.trim() 
-      })).unwrap();
+    // ✅ After successful login, setup notifications
+    if (result && result._id) {
+      console.log('✅ Login successful, setting up notifications...');
       
-      router.replace('/dashboard');
-    } catch (err: any) {
-      setIsSubmitted(false);
-      Alert.alert('Login Failed', err.message || 'Login failed. Please try again.');
-      Alert.alert('');
+      // Get stored token from AsyncStorage
+      const storedToken = await AsyncStorage.getItem('expoPushToken');
+      
+      if (storedToken) {
+        // Send token to server
+        const API_BASE_URL = 'http://192.168.1.3:5001/api';
+        
+        try {
+          const response = await fetch(`${API_BASE_URL}/customers/saveToken`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              userId: result._id,
+              pushToken: storedToken
+            }),
+          });
+          
+          const data = await response.json();
+          
+          if (response.ok && data.success) {
+            console.log('✅ Push token saved to server after login');
+          } else {
+            console.log('⚠️ Failed to save token:', data.message);
+          }
+        } catch (error) {
+          console.error('❌ Error sending token:', error);
+        }
+      } else {
+        console.log('⚠️ No push token found, requesting permission...');
+        
+        // Request permission if we don't have a token
+        const { status } = await Notifications.requestPermissionsAsync();
+        
+        if (status === 'granted') {
+          // Get new token
+          let projectId = '3ba7a43c-5bac-49f8-8c41-649d5332cf61';
+          
+          try {
+            if (Constants.expoConfig?.extra?.eas?.projectId) {
+              projectId = Constants.expoConfig.extra.eas.projectId;
+            }
+          } catch (error) {
+            console.log('⚠️ Using default projectId');
+          }
+          
+          const tokenData = await Notifications.getExpoPushTokenAsync({
+            projectId: projectId,
+          });
+          
+          const newToken = tokenData.data;
+          await AsyncStorage.setItem('expoPushToken', newToken);
+          
+          // Send to server
+          const API_BASE_URL = 'http://192.168.1.3:5001/api';
+          
+          await fetch(`${API_BASE_URL}/customers/saveToken`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              userId: result._id,
+              pushToken: newToken
+            }),
+          });
+        }
+      }
     }
-  };
+    
+    router.replace('/dashboard');
+  } catch (err: any) {
+    setIsSubmitted(false);
+    
+    // ✅ Handle invalid credentials specifically
+    const errorMessage = err.message || err.toString();
+    
+    if (
+      errorMessage.toLowerCase().includes('invalid credentials') ||
+      errorMessage.toLowerCase().includes('incorrect password') ||
+      errorMessage.toLowerCase().includes('user not found') ||
+      errorMessage.toLowerCase().includes('authentication failed')
+    ) {
+      Alert.alert(
+        'Invalid Credentials',
+        'The email or password you entered is incorrect. Please try again.',
+        [
+          {
+            text: 'OK',
+            style: 'default',
+            onPress: () => {
+              // Clear password field for security
+              setPassword('');
+              // Focus back on email field
+              emailRef.current?.focus();
+            }
+          }
+        ]
+      );
+    } else if (errorMessage.toLowerCase().includes('network error') || 
+               errorMessage.toLowerCase().includes('timeout') ||
+               errorMessage.toLowerCase().includes('connection')) {
+      Alert.alert(
+        'Connection Error',
+        'Unable to connect to the server. Please check your internet connection.',
+        [
+          {
+            text: 'OK',
+            style: 'default'
+          }
+        ]
+      );
+    } else {
+      // For any other errors, show a generic message
+      Alert.alert(
+        'Error',
+        'Something went wrong. Please try again.',
+        [
+          {
+            text: 'OK',
+            style: 'default'
+          }
+        ]
+      );
+    }
+  }
+};
 
   return (
     <SafeAreaView style={styles.container}>
@@ -252,16 +446,6 @@ const LoginScreen: React.FC = () => {
               editable={!isSubmitted}
             />
 
-            {/* Forgot Password */}
-            {/* <TouchableOpacity 
-              style={styles.forgotPasswordContainer}
-              disabled={isSubmitted}
-            >
-              <Text style={[styles.forgotPassword, isSubmitted && styles.disabledText]}>
-                Forgot Password?
-              </Text>
-            </TouchableOpacity> */}
-
             {/* Login Button */}
             <TouchableOpacity
               style={[styles.loginBtn, (loading || isSubmitted) && styles.disabledButton]}
@@ -277,18 +461,6 @@ const LoginScreen: React.FC = () => {
                 </Text>
               )}
             </TouchableOpacity>
-
-            {/* Sign Up Link */}
-            {/* <View style={styles.signupLink}>
-              <Text style={styles.signupText}>Don't have an account? </Text>
-              <TouchableOpacity 
-                disabled={isSubmitted}
-              >
-                <Text style={[styles.signupLinkText, isSubmitted && styles.disabledText]}>
-                  Sign Up
-                </Text>
-              </TouchableOpacity>
-            </View> */}
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -307,12 +479,10 @@ const styles = StyleSheet.create({
   header: {
     paddingHorizontal: 30,
     paddingBottom: 40,
-    
     backgroundColor: '#ffffff',
     alignItems: 'center',
   },
   headerTitle: {
-
     fontSize: 26,
     fontWeight: '700',
     color: '#1a1a1a',

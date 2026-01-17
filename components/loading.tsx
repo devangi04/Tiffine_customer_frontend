@@ -103,7 +103,68 @@ export const DashboardStatsSkeleton: React.FC = () => {
     </View>
   );
 };
+export const MenuCardSkeleton: React.FC = () => {
+  return (
+    <View style={menuCardSkeletonStyles.container}>
+      <View style={menuCardSkeletonStyles.header}>
+        <View style={menuCardSkeletonStyles.headerLeft}>
+          <View style={menuCardSkeletonStyles.icon} />
+          <View>
+            <View style={[menuCardSkeletonStyles.text, { width: 120, height: 16 }]} />
+            <View style={[menuCardSkeletonStyles.text, { width: 60, height: 12, marginTop: 4 }]} />
+          </View>
+        </View>
+        <View style={menuCardSkeletonStyles.price}>
+          <View style={[menuCardSkeletonStyles.text, { width: 40, height: 16 }]} />
+        </View>
+      </View>
+      <View style={menuCardSkeletonStyles.content}>
+        {[1, 2, 3].map((i) => (
+          <View key={i} style={menuCardSkeletonStyles.category}>
+            <View style={menuCardSkeletonStyles.categoryHeader}>
+              <View style={[menuCardSkeletonStyles.text, { width: 12, height: 12 }]} />
+              <View style={[menuCardSkeletonStyles.text, { width: 80, height: 12, marginLeft: 8 }]} />
+            </View>
+            <View style={[menuCardSkeletonStyles.text, { width: 200, height: 10, marginLeft: 20, marginTop: 4 }]} />
+          </View>
+        ))}
+      </View>
+    </View>
+  );
+};
 
+// Bill Card Skeleton
+export const BillCardSkeleton: React.FC = () => {
+  return (
+    <View style={billCardSkeletonStyles.container}>
+      <View style={billCardSkeletonStyles.header}>
+        <View style={billCardSkeletonStyles.headerLeft}>
+          <View style={[billCardSkeletonStyles.text, { width: 100, height: 16 }]} />
+        </View>
+      </View>
+      <View style={billCardSkeletonStyles.stats}>
+        {[1, 2, 3].map((i) => (
+          <View key={i} style={billCardSkeletonStyles.stat}>
+            <View style={billCardSkeletonStyles.statIcon} />
+            <View style={billCardSkeletonStyles.statText}>
+              <View style={[billCardSkeletonStyles.text, { width: 30, height: 16 }]} />
+              <View style={[billCardSkeletonStyles.text, { width: 40, height: 12, marginTop: 4 }]} />
+            </View>
+          </View>
+        ))}
+      </View>
+      <View style={billCardSkeletonStyles.footer}>
+        <View style={billCardSkeletonStyles.footerLeft}>
+          <View style={[billCardSkeletonStyles.text, { width: 80, height: 14 }]} />
+          <View style={[billCardSkeletonStyles.text, { width: 60, height: 12, marginTop: 4 }]} />
+        </View>
+        <View style={billCardSkeletonStyles.footerRight}>
+          <View style={[billCardSkeletonStyles.text, { width: 70, height: 18 }]} />
+        </View>
+      </View>
+    </View>
+  );
+};
 // Skeleton Loading for Menu Card
 export const DashboardMenuSkeleton: React.FC = () => {
   return (
@@ -562,5 +623,108 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#e71515ff',
     fontWeight: '600',
+  },
+});
+const menuCardSkeletonStyles = StyleSheet.create({
+  container: {
+    backgroundColor: '#fff',
+    borderRadius: 16,
+    padding: 20,
+    marginBottom: 16,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 2,
+  },
+  header: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 20,
+  },
+  headerLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  icon: {
+    width: 24,
+    height: 24,
+    backgroundColor: '#E5E7EB',
+    borderRadius: 12,
+    marginRight: 10,
+  },
+  price: {
+    backgroundColor: '#E5E7EB',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  content: {},
+  category: {
+    marginBottom: 12,
+  },
+  categoryHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  text: {
+    backgroundColor: '#E5E7EB',
+    borderRadius: 4,
+  },
+});
+
+const billCardSkeletonStyles = StyleSheet.create({
+  container: {
+    backgroundColor: '#fff',
+    borderRadius: 16,
+    padding: 20,
+    marginBottom: 16,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 2,
+  },
+  header: {
+    marginBottom: 20,
+  },
+  headerLeft: {},
+  stats: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginBottom: 20,
+  },
+  stat: {
+    alignItems: 'center',
+    flex: 1,
+  },
+  statIcon: {
+    width: 40,
+    height: 40,
+    backgroundColor: '#E5E7EB',
+    borderRadius: 20,
+    marginBottom: 8,
+  },
+  statText: {
+    alignItems: 'center',
+  },
+  footer: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingTop: 16,
+    borderTopWidth: 1,
+    borderTopColor: '#F3F4F6',
+  },
+  footerLeft: {
+    flex: 1,
+  },
+  footerRight: {
+    alignItems: 'flex-end',
+  },
+  text: {
+    backgroundColor: '#E5E7EB',
+    borderRadius: 4,
   },
 });

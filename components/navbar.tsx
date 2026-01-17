@@ -16,6 +16,8 @@ import { BlurView } from 'expo-blur';
 import { Text } from '@/components/ui/ztext';
 
 const { width } = Dimensions.get('window');
+const isSmallScreen = width < 375; // iPhone SE/Android small devices
+const scaleFactor = Math.min(1, width / 375); // Scale down for smaller screens
 
 interface BottomNavBarProps {
   navbarOpacity?: Animated.Value;
@@ -116,21 +118,30 @@ const BottomNavBar: React.FC<BottomNavBarProps> = ({ navbarOpacity }) => {
     label: string;
   }) => {
     const isActive = activeNav === name;
+    const iconSize = Math.max(20, 24 * scaleFactor);
+    const labelSize = Math.max(10, 12 * scaleFactor);
     
     return (
       <TouchableOpacity 
         style={styles.androidNavItem}
         onPress={() => handleNavPress(name)}
+        activeOpacity={0.7}
       >
         <IconComponent 
           name={iconName} 
-          size={24} 
+          size={iconSize} 
           color={isActive ? '#FF3B30' : '#6B7280'} 
         />
-        <Text style={[
-          styles.androidNavLabel,
-          isActive ? styles.androidActiveNavLabel : styles.androidInactiveNavLabel
-        ]}>
+        <Text 
+          weight="bold" 
+          style={[
+            styles.androidNavLabel,
+            { fontSize: labelSize },
+            isActive ? styles.androidActiveNavLabel : styles.androidInactiveNavLabel
+          ]}
+          numberOfLines={1}
+          ellipsizeMode="tail"
+        >
           {label}
         </Text>
       </TouchableOpacity>
@@ -155,6 +166,7 @@ const BottomNavBar: React.FC<BottomNavBarProps> = ({ navbarOpacity }) => {
       <TouchableOpacity 
         style={styles.navItem}
         onPress={() => handleNavPress(name)}
+        activeOpacity={0.7}
       >
         {isActive ? (
           <LinearGradient
@@ -175,11 +187,10 @@ const BottomNavBar: React.FC<BottomNavBarProps> = ({ navbarOpacity }) => {
               name={iconName} 
               size={20} 
               color="#6B7280" 
-              align="center"
             />
           </View>
         )}
-        <Text style={[
+        <Text weight="bold" style={[
           styles.navLabel,
           isActive ? styles.activeNavLabel : styles.inactiveNavLabel
         ]}>
@@ -190,50 +201,63 @@ const BottomNavBar: React.FC<BottomNavBarProps> = ({ navbarOpacity }) => {
   };
 
   // Render Android Navigation
-  const renderAndroidNav = () => (
-    <Animated.View 
-      style={[
-        styles.androidNavbar,
-        {
-          opacity: navbarOpacity || 1,
-          paddingBottom: insets.bottom,
-          height: 70 + insets.bottom,
-        },
-      ]}
-    >
-      <View style={styles.androidNavContainer}>
+  const renderAndroidNav = () => {
+    const navHeight = isSmallScreen ? 60 : 70;
+    const totalHeight = navHeight + insets.bottom;
+    
+    return (
+      <Animated.View 
+        style={[
+          styles.androidNavbar,
+          {
+            opacity: navbarOpacity || 1,
+            paddingBottom: insets.bottom,
+            height: totalHeight,
+          },
+        ]}
+      >
         <View style={styles.androidNavContent}>
-          <AndroidNavButton 
-            name="Home" 
-            IconComponent={Ionicons} 
-            iconName="home-outline" 
-            label="Home"
-          />
-          
-          <AndroidNavButton 
-            name="Response" 
-            IconComponent={MaterialIcons} 
-            iconName="swap-horiz" 
-            label="Response"
-          />
-          
-          <AndroidNavButton 
-            name="History" 
-            IconComponent={MaterialCommunityIcons} 
-            iconName="history" 
-            label="History"
-          />
-          
-          <AndroidNavButton 
-            name="Billing" 
-            IconComponent={Ionicons} 
-            iconName="grid-outline" 
-            label="Billing"
-          />
+          <View style={styles.androidNavRow}>
+            <View style={styles.androidNavItemContainer}>
+              <AndroidNavButton 
+                name="Home" 
+                IconComponent={Ionicons} 
+                iconName="home-outline" 
+                label="Home"
+              />
+            </View>
+            
+            <View style={styles.androidNavItemContainer}>
+              <AndroidNavButton 
+                name="Response" 
+                IconComponent={MaterialIcons} 
+                iconName="swap-horiz" 
+                label="Response"
+              />
+            </View>
+            
+            <View style={styles.androidNavItemContainer}>
+              <AndroidNavButton 
+                name="History" 
+                IconComponent={MaterialCommunityIcons} 
+                iconName="history" 
+                label="History"
+              />
+            </View>
+            
+            <View style={styles.androidNavItemContainer}>
+              <AndroidNavButton 
+                name="Billing" 
+                IconComponent={Ionicons} 
+                iconName="grid-outline" 
+                label="Billing"
+              />
+            </View>
+          </View>
         </View>
-      </View>
-    </Animated.View>
-  );
+      </Animated.View>
+    );
+  };
 
   // Render iOS Navigation
   const renderIOSNav = () => (
@@ -301,7 +325,7 @@ const BottomNavBar: React.FC<BottomNavBarProps> = ({ navbarOpacity }) => {
 };
 
 const styles = StyleSheet.create({
-  // iOS Styles (your existing styles)
+  // iOS Styles
   navbar: {
     position: 'absolute',
     left: 0,
@@ -367,7 +391,6 @@ const styles = StyleSheet.create({
   },
   navLabel: {
     fontSize: 12,
-    fontWeight: '600',
     marginBottom: 3,
   },
   activeNavLabel: {
@@ -377,7 +400,7 @@ const styles = StyleSheet.create({
     color: '#6B7280',
   },
 
-  // Android Styles (simple design)
+  // Android Styles (optimized for all screen sizes)
   androidNavbar: {
     position: 'absolute',
     left: 0,
@@ -392,27 +415,36 @@ const styles = StyleSheet.create({
     shadowRadius: 8,
     elevation: 8,
   },
-  androidNavContainer: {
+  androidNavContent: {
     flex: 1,
     justifyContent: 'center',
-  },
-  androidNavContent: {
-    flexDirection: 'row',
-    justifyContent: 'space-around',
     alignItems: 'center',
-    paddingHorizontal: 16,
+  },
+  androidNavRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    width: '100%',
+    paddingHorizontal: isSmallScreen ? 8 : 16,
+  },
+  androidNavItemContainer: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   androidNavItem: {
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    flex: 1,
+    paddingVertical: isSmallScreen ? 6 : 8,
+    paddingHorizontal: 4,
+    width: '100%',
+    maxWidth: 90,
   },
   androidNavLabel: {
-    fontSize: 12,
     fontWeight: '500',
-    marginTop: 4,
+    marginTop: isSmallScreen ? 2 : 4,
+    textAlign: 'center',
+    paddingHorizontal: 2,
   },
   androidActiveNavLabel: {
     color: '#FF3B30',

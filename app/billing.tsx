@@ -10,7 +10,6 @@ import {
   Modal,
   Animated,
   RefreshControl,
-  TextInput,
   Platform
 } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
@@ -21,21 +20,21 @@ import {
   DashboardInlinePaymentLoading 
 } from '@/components/loading';
 import { 
-  fetchMonthlyBill, 
   payMonthlyBill, 
   fetchBillOrPreview,
   generatePaymentDeepLink
 } from '../app/store/slices/customerslice';
 import { useRouter } from 'expo-router';
-import { Ionicons, MaterialIcons, FontAwesome5, Feather } from '@expo/vector-icons';
-import * as FileSystem from 'expo-file-system';
+import { Ionicons, MaterialIcons, FontAwesome5 } from '@expo/vector-icons';
 import * as Sharing from 'expo-sharing';
 import * as Print from 'expo-print';
+import { File } from 'expo-file-system';
 import { Text } from '@/components/ui/ztext';
 import * as Linking from 'expo-linking';
 import * as Clipboard from 'expo-clipboard';
 import * as IntentLauncher from 'expo-intent-launcher';
 import { generateInvoiceHTML } from '../components/invoice';
+import * as FileSystem from 'expo-file-system/legacy';
 
 const { width, height } = Dimensions.get('window');
 
@@ -47,18 +46,14 @@ const BillingScreen = () => {
     currentCustomer, 
     monthlyBill, 
     billingLoading,
-    providerPreferences,
-    responseHistory 
+    providerPreferences
   } = useSelector((state: RootState) => state.customer);
 
-  const [paymentAmount, setPaymentAmount] = useState('');
   const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth() + 1);
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
-  const [showPaymentOptions, setShowPaymentOptions] = useState(false);
   const [showMonthPicker, setShowMonthPicker] = useState(false);
   const [showYearPicker, setShowYearPicker] = useState(false);
   const [downloadingInvoice, setDownloadingInvoice] = useState(false);
-  const [isProcessingPayment, setIsProcessingPayment] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -137,7 +132,6 @@ const BillingScreen = () => {
     setLoadError(null);
 
     try {
-      // Fetch bill data
       const result = await dispatch(
         fetchBillOrPreview({ 
           customerId: currentCustomer._id, 
@@ -146,7 +140,6 @@ const BillingScreen = () => {
         })
       ).unwrap();
       
-      // Update bill status based on the result
       const status = determineBillStatus(result);
       setBillStatus({
         ...status,
@@ -168,11 +161,10 @@ const BillingScreen = () => {
     }
   };
 
-  // Also monitor Redux state changes
+  // Monitor Redux state changes
   useEffect(() => {
     if (monthlyBill && Object.keys(monthlyBill).length > 0) {
       const status = determineBillStatus(monthlyBill);
-      // Only update if this is newer data (based on selected month/year)
       const billMonth = monthlyBill.month || monthlyBill.billing?.month;
       const billYear = monthlyBill.year || monthlyBill.billing?.year;
       
@@ -190,15 +182,137 @@ const BillingScreen = () => {
     fetchBillData();
   }, [currentCustomer, selectedMonth, selectedYear]);
 
-  // Helper function to get meal rate
-  const getMealRate = (mealType: string, isSpecial: boolean = false): number => {
-    if (mealType === 'lunch') {
-      return isSpecial ? specialLunchPrice : lunchPrice;
-    } else if (mealType === 'dinner') {
-      return isSpecial ? specialDinnerPrice : dinnerPrice;
+  // Extract billing data
+  const billingData = monthlyBill || {};
+  
+  // Get data from backend response
+  const lunchCount = billingData?.lunchCount || billingData?.billing?.breakdown?.lunch?.count || 0;
+  const dinnerCount = billingData?.dinnerCount || billingData?.billing?.breakdown?.dinner?.count || 0;
+  const specialLunchCount = billingData?.specialLunchCount || 0;
+  const specialDinnerCount = billingData?.specialDinnerCount || 0;
+  const lunchAmount = billingData?.lunchAmount || billingData?.billing?.breakdown?.lunch?.amount || 0;
+  const dinnerAmount = billingData?.dinnerAmount || billingData?.billing?.breakdown?.dinner?.amount || 0;
+  const specialLunchAmount = billingData?.specialLunchAmount || 0;
+  const specialDinnerAmount = billingData?.specialDinnerAmount || 0;
+  
+  // Calculate regular amounts
+  const regularLunchCount = Math.max(0, lunchCount - specialLunchCount);
+  const regularDinnerCount = Math.max(0, dinnerCount - specialDinnerCount);
+  const regularLunchAmount = lunchAmount - specialLunchAmount;
+  const regularDinnerAmount = dinnerAmount - specialDinnerAmount;
+
+  const totalTiffins = billingData?.tiffinCount || lunchCount + dinnerCount || 0;
+  const totalAmount = billingData?.totalAmount || billingData?.billing?.totalAmount || 0;
+  const paidAmount = billingData?.paidAmount || 0;
+  const remainingAmount = Math.max(0, totalAmount - paidAmount);
+  const isFullyPaid = billingData?.isFullyPaid || remainingAmount <= 0 || false;
+
+  // Check if this is current month
+  const now = new Date();
+  const isCurrentMonth = selectedYear === now.getFullYear() && selectedMonth === now.getMonth() + 1;
+  const isPastMonth = selectedYear < now.getFullYear() || 
+                      (selectedYear === now.getFullYear() && selectedMonth < now.getMonth() + 1);
+
+  // Calculate payment percentage
+  const paymentPercentage = totalAmount > 0
+    ? Math.min(100, (paidAmount / totalAmount) * 100).toFixed(0)
+    : 0;
+
+  // Determine if we have valid bill data
+  const hasValidBillData = billStatus.hasBillData && (totalTiffins > 0 || totalAmount > 0);
+
+  // IMPORTANT: Use backend-provided billingCalculations if available
+  // Otherwise, fall back to calculated values
+  const billingCalculations = billingData?.billingCalculations || [];
+
+  // If no billingCalculations from backend, create them
+  if (billingCalculations.length === 0 && hasValidBillData) {
+    // Add regular lunch
+    if (regularLunchCount > 0) {
+      billingCalculations.push({
+        type: 'regular',
+        mealType: 'lunch',
+        count: regularLunchCount,
+        rate: lunchPrice,
+        amount: regularLunchAmount,
+        label: 'Regular Lunch'
+      });
     }
-    return 0;
+
+    // Add special lunch
+    if (specialLunchCount > 0) {
+      const specialLunchRate = specialLunchCount > 0 ? (specialLunchAmount / specialLunchCount) : specialLunchPrice;
+      billingCalculations.push({
+        type: 'special',
+        mealType: 'lunch',
+        count: specialLunchCount,
+        rate: specialLunchRate,
+        amount: specialLunchAmount,
+        label: 'Special Lunch'
+      });
+    }
+
+    // Add regular dinner
+    if (regularDinnerCount > 0) {
+      billingCalculations.push({
+        type: 'regular',
+        mealType: 'dinner',
+        count: regularDinnerCount,
+        rate: dinnerPrice,
+        amount: regularDinnerAmount,
+        label: 'Regular Dinner'
+      });
+    }
+
+    // Add special dinner
+    if (specialDinnerCount > 0) {
+      const specialDinnerRate = specialDinnerCount > 0 ? (specialDinnerAmount / specialDinnerCount) : specialDinnerPrice;
+      billingCalculations.push({
+        type: 'special',
+        mealType: 'dinner',
+        count: specialDinnerCount,
+        rate: specialDinnerRate,
+        amount: specialDinnerAmount,
+        label: 'Special Dinner'
+      });
+    }
+  }
+
+  // Get meal stats
+  const getMealStats = () => {
+    const stats = [];
+    
+    if (servesLunch && lunchCount > 0) {
+      stats.push({
+        label: 'Lunch',
+        value: lunchCount,
+        icon: 'sunny',
+        color: '#F59E0B'
+      });
+    }
+    
+    if (servesDinner && dinnerCount > 0) {
+      stats.push({
+        label: 'Dinner',
+        value: dinnerCount,
+        icon: 'moon',
+        color: '#7C3AED'
+      });
+    }
+    
+    if (totalTiffins > 0) {
+      stats.push({
+        label: 'Total',
+        value: totalTiffins,
+        icon: 'fast-food',
+        color: '#e71515ff'
+      });
+    }
+    
+    return stats;
   };
+
+  const mealStats = getMealStats();
 
   // Generate payment link
   const handleGeneratePaymentLink = async () => {
@@ -229,7 +343,7 @@ const BillingScreen = () => {
           'UPI Payment Not Available',
           'Your provider needs to set up UPI payment in their app. Please contact them or use cash payment.',
           [
-            { text: 'Use Cash Payment', onPress: () => setShowPaymentOptions(true) },
+            { text: 'Use Cash Payment', onPress: () => handleCashPayment() },
             { text: 'OK', style: 'cancel' },
           ]
         );
@@ -241,159 +355,60 @@ const BillingScreen = () => {
     }
   };
 
-  const handleGenerateQRPayment = async () => {
+  const handleCashPayment = async () => {
     if (!currentCustomer?._id) return;
     
-    if (remainingAmount > 2000) {
-      Alert.alert(
-        'Amount Exceeds Limit',
-        `QR code payments are limited to ₹2,000.\n\nYour amount: ₹${remainingAmount}\n\nPlease use "Pay with UPI" option for direct app payment.`,
-        [
-          { 
-            text: 'Use Direct UPI Payment', 
-            onPress: handleGeneratePaymentLink 
-          },
-          { 
-            text: 'Copy UPI ID Instead', 
-            onPress: () => {
-              if (paymentLinkData?.upiId) {
-                const text = `UPI ID: ${paymentLinkData.upiId}\nAmount: ₹${remainingAmount}`;
-                copyToClipboard(text);
-                Alert.alert('Copied!', 'UPI ID copied. Use direct app payment.');
-              } else {
-                handleGeneratePaymentLink();
-              }
-            }
-          },
-          { text: 'Cancel' },
-        ]
-      );
-      return;
-    }
-
-    try {
-      setGeneratingLink(true);
-      
-      const result = await dispatch(
-        generatePaymentDeepLink({
-          customerId: currentCustomer._id,
-          year: selectedYear,
-          month: selectedMonth,
-        })
-      ).unwrap();
-
-      setPaymentLinkData(result);
-      
-      if (result.canUseQRCode === false || result.amountExceedsQRCodeLimit) {
-        Alert.alert(
-          'QR Payment Not Available',
-          'QR code payment is not available for this amount. Please use direct UPI payment.',
-          [
-            { 
-              text: 'Use Direct UPI Payment', 
-              onPress: () => showAppSelector(result) 
-            },
-            { text: 'OK' },
-          ]
-        );
-        return;
-      }
-      
-      showQRCodeModal(result);
-      
-    } catch (error: any) {
-      Alert.alert(
-        'Error', 
-        error.message || 'Failed to generate QR code.',
-        [{ text: 'Try UPI Payment', onPress: handleGeneratePaymentLink }]
-      );
-    } finally {
-      setGeneratingLink(false);
-    }
-  };
-
-  const showQRCodeModal = (paymentData: any) => {
-    const upiId = paymentData.upiId;
-    
-    if (!upiId) {
-      Alert.alert('Error', 'UPI ID not found. Please try again.');
-      return;
-    }
-
-    const upiString = `upi://pay?pa=${upiId}&am=${remainingAmount}&cu=INR&tn=Tiffin Bill ${selectedMonth}/${selectedYear}`;
-    
     Alert.alert(
-      'Payment Options',
-      `Pay ₹${remainingAmount} to ${paymentData.providerName || 'Provider'}`,
+      'Cash Payment',
+      `Mark ₹${remainingAmount} as paid in cash?`,
       [
-        {
-          text: 'Open UPI App Directly',
-          onPress: () => openDirectUPILink(paymentData),
-        },
-        {
-          text: 'Copy Payment Details',
-          onPress: () => {
-            const text = `UPI ID: ${upiId}\nAmount: ₹${remainingAmount}\nNote: Tiffin Bill ${selectedMonth}/${selectedYear}`;
-            copyToClipboard(text);
-            Alert.alert('Copied!', 'Payment details copied to clipboard');
-          },
-        },
-        {
-          text: 'Generate QR Code',
-          onPress: () => {
-            showQRCodeInstructions(upiString, paymentData);
-          },
-        },
         { text: 'Cancel', style: 'cancel' },
-      ]
-    );
-  };
+        { 
+          text: 'Mark as Paid', 
+          onPress: async () => {
+            try {
+              await dispatch(
+                payMonthlyBill({
+                  customerId: currentCustomer._id,
+                  year: selectedYear,
+                  month: selectedMonth,
+                  amount: remainingAmount,
+                  method: 'cash',
+                })
+              ).unwrap();
 
-  const showQRCodeInstructions = (qrData: string, paymentData: any) => {
-    Alert.alert(
-      'How to Use QR Code',
-      `1. Open your UPI app\n2. Tap on "Scan QR Code"\n3. Ask your provider for their QR code\n\nOr use UPI ID directly:\n${paymentData.upiId}\n\nAmount: ₹${remainingAmount}`,
-      [
-        { 
-          text: 'Copy UPI ID', 
-          onPress: () => {
-            copyToClipboard(paymentData.upiId);
-            Alert.alert('Copied!', 'UPI ID copied to clipboard');
-          } 
+              Alert.alert('Success', 'Payment recorded as cash payment!');
+              fetchBillData();
+            } catch (error: any) {
+              Alert.alert('Error', error || 'Failed to record payment');
+            }
+          }
         },
-        { 
-          text: 'Open UPI App', 
-          onPress: () => openDirectUPILink(paymentData) 
-        },
-        { text: 'OK' },
       ]
     );
   };
 
   const showAppSelector = (paymentData: any) => {
-    const isLargeAmount = remainingAmount > 2000;
-    
     if (!paymentData.upiId) {
       Alert.alert(
         'UPI ID Not Available',
         'Payment UPI ID is not configured. Please contact your provider.',
         [
-          { text: 'Use Cash Payment', onPress: () => setShowPaymentOptions(true) },
+          { text: 'Use Cash Payment', onPress: handleCashPayment },
           { text: 'OK', style: 'cancel' },
         ]
       );
       return;
     }
 
+    const paymentNote = paymentData.paymentNote || `Tiffin Bill ${selectedMonth}/${selectedYear}`;
+    const isLargeAmount = remainingAmount > 2000;
+
     const alertTitle = isLargeAmount 
       ? 'Direct UPI Payment Required' 
       : 'Choose Payment Method';
-    
-    const paymentNote = paymentData.paymentNote || `Tiffin Bill ${selectedMonth}/${selectedYear}`;
-    
-    const alertMessage = isLargeAmount
-      ? `Pay ₹${remainingAmount}\n${paymentNote}`
-      : `Pay ₹${remainingAmount}\n${paymentNote}`;
+
+    const alertMessage = `Pay ₹${remainingAmount}\n${paymentNote}`;
 
     const buttons = [
       {
@@ -451,60 +466,20 @@ const BillingScreen = () => {
 
   const openDirectPaymentLink = async (link: string, paymentData: any, packageName?: string) => {
     try {
-      if (remainingAmount > 2000) {
-        Alert.alert(
-          "Important Instructions",
-          `1. Tap "Open App" below
-2. Complete payment in UPI app
-3. Do NOT save QR code to gallery
+      const opened = await openUPIIntent(link);
 
-Amount: ₹${remainingAmount}
-UPI ID: ${paymentData.upiId}`,
-          [
-            {
-              text: "Open UPI App",
-              onPress: async () => {
-                try {
-                  const opened = await openUPIIntent(link);
-
-                  if (opened) {
-                    setTimeout(() => {
-                      Alert.alert("Payment Reminder", "Return here after completing payment.", [
-                        { text: "OK" },
-                      ]);
-                    }, 1000);
-                  } else {
-                    showManualUPIInstructions(paymentData);
-                  }
-                } catch (err) {
-                  console.log("Error opening:", err);
-                  showManualUPIInstructions(paymentData);
-                }
-              },
-            },
-            {
-              text: "Copy Details",
-              onPress: () => {
-                const text = `UPI ID: ${paymentData.upiId}
-Amount: ₹${remainingAmount}
-Note: Tiffin Bill ${selectedMonth}/${selectedYear} (DIRECT-UPI-ONLY)`;
-                copyToClipboard(text);
-                Alert.alert("Copied!", "Paste in any UPI app.");
-              },
-            },
-            { text: "Cancel" },
-          ]
-        );
-      } else {
-        const opened = await openUPIIntent(link);
-
-        if (!opened) {
-          if (packageName) {
-            Linking.openURL(`market://details?id=${packageName}`);
-          } else {
-            showManualUPIInstructions(paymentData);
-          }
+      if (!opened) {
+        if (packageName) {
+          Linking.openURL(`market://details?id=${packageName}`);
+        } else {
+          showManualUPIInstructions(paymentData);
         }
+      } else {
+        setTimeout(() => {
+          Alert.alert("Payment Reminder", "Return here after completing payment.", [
+            { text: "OK" },
+          ]);
+        }, 1000);
       }
     } catch (error) {
       console.error("Error:", error);
@@ -512,20 +487,20 @@ Note: Tiffin Bill ${selectedMonth}/${selectedYear} (DIRECT-UPI-ONLY)`;
     }
   };
 
-  const showManualUPIInstructions = () => {
-    if (!paymentLinkData?.upiId) {
-      Alert.alert('Error', 'Payment information not available. Please generate payment link first.');
+  const showManualUPIInstructions = (paymentData: any) => {
+    if (!paymentData?.upiId) {
+      Alert.alert('Error', 'Payment information not available.');
       return;
     }
 
     Alert.alert(
       'Manual Payment Instructions',
-      `1. Open ANY UPI app (Google Pay, PhonePe, Paytm, BHIM, etc.)\n\n2. Send payment to:\nUPI ID: ${paymentLinkData.upiId}\nAmount: ₹${remainingAmount}\n\n3. Add note: "Tiffin Bill ${selectedMonth}/${selectedYear}"`,
+      `1. Open ANY UPI app (Google Pay, PhonePe, Paytm, BHIM, etc.)\n\n2. Send payment to:\nUPI ID: ${paymentData.upiId}\nAmount: ₹${remainingAmount}\n\n3. Add note: "Tiffin Bill ${selectedMonth}/${selectedYear}"`,
       [
         {
           text: 'Copy All Details',
           onPress: () => {
-            const text = `UPI ID: ${paymentLinkData.upiId}\nAmount: ₹${remainingAmount}\nNote: Tiffin Bill ${selectedMonth}/${selectedYear}`;
+            const text = `UPI ID: ${paymentData.upiId}\nAmount: ₹${remainingAmount}\nNote: Tiffin Bill ${selectedMonth}/${selectedYear}`;
             copyToClipboard(text);
             Alert.alert('Copied!', 'All payment details copied to clipboard');
           },
@@ -544,271 +519,121 @@ Note: Tiffin Bill ${selectedMonth}/${selectedYear} (DIRECT-UPI-ONLY)`;
     }
   };
 
-  // Safely extract values from billing data
-  const billingData = monthlyBill || {};
-  
-  // Extract data from either preview or actual bill
-  const lunchCount = billingData?.lunchCount || billingData?.billing?.breakdown?.lunch?.count || 0;
-  const dinnerCount = billingData?.dinnerCount || billingData?.billing?.breakdown?.dinner?.count || 0;
-  const specialLunchCount = billingData?.specialLunchCount || 0;
-  const specialDinnerCount = billingData?.specialDinnerCount || 0;
-  const lunchAmount = billingData?.lunchAmount || billingData?.billing?.breakdown?.lunch?.amount || 0;
-  const dinnerAmount = billingData?.dinnerAmount || billingData?.billing?.breakdown?.dinner?.amount || 0;
-  const specialLunchAmount = billingData?.specialLunchAmount || 0;
-  const specialDinnerAmount = billingData?.specialDinnerAmount || 0;
-  
-  // Calculate regular amounts
-  const regularLunchCount = Math.max(0, lunchCount - specialLunchCount);
-  const regularDinnerCount = Math.max(0, dinnerCount - specialDinnerCount);
-
-  // FIXED: Calculate amounts using correct rates
-  const regularLunchAmount = regularLunchCount * lunchPrice;
-  const regularDinnerAmount = regularDinnerCount * dinnerPrice;
-
-  const totalTiffins = billingData?.tiffinCount || lunchCount + dinnerCount || 0;
-  const totalAmount = billingData?.totalAmount || billingData?.billing?.totalAmount || 0;
-  const paidAmount = billingData?.paidAmount || 0;
-  const remainingAmount = Math.max(0, totalAmount - paidAmount);
-  const isFullyPaid = billingData?.isFullyPaid || remainingAmount <= 0 || false;
-
-  // Check if this is an archived bill (previous months)
-  const now = new Date();
-  const isCurrentMonth = selectedYear === now.getFullYear() && selectedMonth === now.getMonth() + 1;
-  const isPastMonth = selectedYear < now.getFullYear() || 
-                      (selectedYear === now.getFullYear() && selectedMonth < now.getMonth() + 1);
-
-  // Calculate payment percentage
-  const paymentPercentage = totalAmount > 0
-    ? Math.min(100, (paidAmount / totalAmount) * 100).toFixed(0)
-    : 0;
-
-  // Determine if we have valid bill data
-  const hasValidBillData = billStatus.hasBillData && (totalTiffins > 0 || totalAmount > 0);
-
-  // FIXED: Billing calculations with correct rates
-  const billingCalculations = [];
-
-  // Regular Lunch
-  if (servesLunch && regularLunchCount > 0) {
-    billingCalculations.push({
-      type: 'regular',
-      mealType: 'lunch',
-      count: regularLunchCount,
-      rate: lunchPrice,
-      amount: regularLunchAmount,
-      label: 'Regular Lunch'
-    });
+const downloadInvoice = async () => {
+  if (!hasValidBillData) {
+    Alert.alert('Error', 'No bill data available to download');
+    return;
   }
 
-  // Special Lunch
-  if (servesLunch && specialLunchCount > 0) {
-    const amount = specialLunchCount * specialLunchPrice;
-    billingCalculations.push({
-      type: 'special',
-      mealType: 'lunch',
-      count: specialLunchCount,
-      rate: specialLunchPrice,
-      amount: amount,
-      label: 'Special Lunch'
-    });
-  }
+  try {
+    setDownloadingInvoice(true);
 
-  // Regular Dinner
-  if (servesDinner && regularDinnerCount > 0) {
-    billingCalculations.push({
-      type: 'regular',
-      mealType: 'dinner',
-      count: regularDinnerCount,
-      rate: dinnerPrice,
-      amount: regularDinnerAmount,
-      label: 'Regular Dinner'
-    });
-  }
+    // 1️⃣ Generate HTML
+    const html = generateInvoiceHTML(
+      monthlyBill,
+      currentCustomer,
+      providerPreferences,
+      selectedMonth,
+      selectedYear,
+      billingCalculations,
+      totalTiffins,
+      totalAmount,
+      paidAmount,
+      remainingAmount,
+      servesOnlyLunch,
+      servesOnlyDinner,
+      servesBoth,
+      lunchAmount,
+      dinnerAmount,
+      specialLunchAmount,
+      specialDinnerAmount,
+      regularLunchAmount,
+      regularDinnerAmount
+    );
 
-  // Special Dinner
-  if (servesDinner && specialDinnerCount > 0) {
-    const amount = specialDinnerCount * specialDinnerPrice;
-    billingCalculations.push({
-      type: 'special',
-      mealType: 'dinner',
-      count: specialDinnerCount,
-      rate: specialDinnerPrice,
-      amount: amount,
-      label: 'Special Dinner'
-    });
-  }
+    // 2️⃣ Create PDF (temporary location)
+    const { uri } = await Print.printToFileAsync({ html });
 
-  // For actual bills, get breakdown from billing data
-  if (billingData?.billing?.breakdown && billingCalculations.length === 0) {
-    const { breakdown } = billingData.billing;
-    
-    if (breakdown.lunch?.count > 0) {
-      billingCalculations.push({
-        type: 'regular',
-        mealType: 'lunch',
-        count: breakdown.lunch.count,
-        rate: breakdown.lunch.rate || lunchPrice,
-        amount: breakdown.lunch.amount,
-        label: breakdown.lunch.isSpecial ? 'Special Lunch' : 'Lunch'
-      });
-    }
-    
-    if (breakdown.dinner?.count > 0) {
-      billingCalculations.push({
-        type: 'regular',
-        mealType: 'dinner',
-        count: breakdown.dinner.count,
-        rate: breakdown.dinner.rate || dinnerPrice,
-        amount: breakdown.dinner.amount,
-        label: breakdown.dinner.isSpecial ? 'Special Dinner' : 'Dinner'
-      });
-    }
-  }
+    const months = [
+      'January','February','March','April','May','June',
+      'July','August','September','October','November','December'
+    ];
+    const monthName = months[selectedMonth - 1];
 
-  // Get meal stats
-  const getMealStats = () => {
-    const stats = [];
-    
-    if (servesLunch && lunchCount > 0) {
-      stats.push({
-        label: 'Lunch',
-        value: lunchCount,
-        icon: 'sunny',
-        color: '#F59E0B'
-      });
-    }
-    
-    if (servesDinner && dinnerCount > 0) {
-      stats.push({
-        label: 'Dinner',
-        value: dinnerCount,
-        icon: 'moon',
-        color: '#7C3AED'
-      });
-    }
-    
-    if (totalTiffins > 0) {
-      stats.push({
-        label: 'Total',
-        value: totalTiffins,
-        icon: 'fast-food',
-        color: '#e71515ff'
-      });
-    }
-    
-    return stats;
-  };
+    const fileName = `Invoice_${monthName}_${selectedYear}.pdf`;
+    let finalUri = '';
 
-  const mealStats = getMealStats();
+    // ================= ANDROID =================
+    if (Platform.OS === 'android') {
+      // Ask permission for Downloads folder
+      const permission =
+        await FileSystem.StorageAccessFramework.requestDirectoryPermissionsAsync();
 
-  const downloadInvoice = async () => {
-    if (!hasValidBillData) {
-      Alert.alert('Error', 'No bill data available to download');
-      return;
-    }
-
-    try {
-      setDownloadingInvoice(true);
-      
-      const html = generateInvoiceHTML(
-        monthlyBill,
-        currentCustomer,
-        providerPreferences,
-        selectedMonth,
-        selectedYear,
-        billingCalculations,
-        totalTiffins,
-        totalAmount,
-        paidAmount,
-        remainingAmount,
-        servesOnlyLunch,
-        servesOnlyDinner,
-        servesBoth,
-        lunchAmount,
-        dinnerAmount,
-        specialLunchAmount,
-        specialDinnerAmount,
-        regularLunchAmount,
-        regularDinnerAmount
-      );
-      
-      const { uri } = await Print.printToFileAsync({ 
-        html,
-        base64: false 
-      });
-      
-      const months = [
-        'January', 'February', 'March', 'April', 'May', 'June',
-        'July', 'August', 'September', 'October', 'November', 'December'
-      ];
-      const monthName = months[selectedMonth - 1];
-      
-      if (await Sharing.isAvailableAsync()) {
-        await Sharing.shareAsync(uri, {
-          mimeType: 'application/pdf',
-          dialogTitle: `Invoice - ${monthName} ${selectedYear}`,
-          UTI: 'com.adobe.pdf'
-        });
-      } else {
-        Alert.alert(
-          'Invoice Generated', 
-          'Invoice has been generated successfully!',
-          [{ text: 'OK' }]
-        );
+      if (!permission.granted) {
+        Alert.alert('Permission denied', 'Cannot save invoice without permission');
+        return;
       }
-      
-    } catch (error: any) {
-      Alert.alert(
-        'Error', 
-        error.message || 'Failed to generate invoice',
-        [{ text: 'OK' }]
-      );
-    } finally {
-      setDownloadingInvoice(false);
-    }
-  };
 
-  const handlePay = async (method: string) => {
-    if (!paymentAmount || parseFloat(paymentAmount) <= 0) {
-      Alert.alert('Invalid Amount', 'Please enter a valid payment amount');
-      return;
-    }
+      // Create file in Downloads
+      const fileUri =
+        await FileSystem.StorageAccessFramework.createFileAsync(
+          permission.directoryUri,
+          fileName,
+          'application/pdf'
+        );
 
-    if (parseFloat(paymentAmount) > remainingAmount) {
-      Alert.alert('Invalid Amount', 'Payment amount cannot exceed remaining balance');
-      return;
-    }
+      // Read temp PDF as base64
+      const pdfBase64 = await FileSystem.readAsStringAsync(uri, {
+        encoding: FileSystem.EncodingType.Base64,
+      });
 
-    if (isCurrentMonth && !billStatus.isActualBill) {
-      Alert.alert('Info', 'Payments can only be made after the bill is generated at the end of the month.');
-      return;
+      // Write PDF to Downloads
+      await FileSystem.writeAsStringAsync(fileUri, pdfBase64, {
+        encoding: FileSystem.EncodingType.Base64,
+      });
+
+      finalUri = fileUri;
     }
 
-    try {
-      setIsProcessingPayment(true);
-      
-      await dispatch(
-        payMonthlyBill({
-          customerId: currentCustomer!._id!,
-          year: selectedYear,
-          month: selectedMonth,
-          amount: parseFloat(paymentAmount),
-          method,
-        })
-      ).unwrap();
-
-      Alert.alert('Success', 'Payment processed successfully!');
-      setPaymentAmount('');
-      setShowPaymentOptions(false);
-      
-      await fetchBillData();
-      
-    } catch (error: any) {
-      Alert.alert('Payment Failed', error || 'Failed to process payment');
-    } finally {
-      setIsProcessingPayment(false);
+    // ================= iOS =================
+    else {
+      finalUri = FileSystem.documentDirectory + fileName;
+      await FileSystem.copyAsync({
+        from: uri,
+        to: finalUri,
+      });
     }
-  };
+
+    // 3️⃣ Success Alert
+    Alert.alert(
+      'Invoice Saved Successfully',
+      Platform.OS === 'android'
+        ? 'Invoice saved in Downloads folder'
+        : 'Invoice saved in Files app',
+      [
+        {
+          text: 'Open / Share',
+          onPress: async () => {
+            if (await Sharing.isAvailableAsync()) {
+              await Sharing.shareAsync(finalUri);
+            }
+          },
+        },
+        { text: 'OK' },
+      ]
+    );
+
+  } catch (error: any) {
+    Alert.alert(
+      'Error',
+      error?.message || 'Failed to generate invoice'
+    );
+  } finally {
+    setDownloadingInvoice(false);
+  }
+};
+
+
 
   const showBillDetails = () => {
     if (!hasValidBillData) {
@@ -830,17 +655,18 @@ Note: Tiffin Bill ${selectedMonth}/${selectedYear} (DIRECT-UPI-ONLY)`;
 
     const billType = billStatus.isActualBill ? 'Final Bill' : isCurrentMonth ? 'Current Month Preview' : 'Historical Bill';
 
+    // Create calculation details
+    let calculationDetails = '';
+    billingCalculations.forEach((calc, index) => {
+      calculationDetails += `${calc.label}: ${calc.count} days × ₹${calc.rate} = ₹${calc.amount}\n`;
+    });
+
     Alert.alert(
       'Bill Details',
       `Billing Period: ${monthName} ${selectedYear}\n` +
       `Bill Type: ${billType}\n` +
       `Service Type: ${serviceType}\n\n` +
-      `${servesLunch ? `Lunches: ${lunchCount}\n` : ''}` +
-      `${servesDinner ? `Dinners: ${dinnerCount}\n` : ''}` +
-      `Regular Lunch Amount: ₹${regularLunchAmount}\n` +
-      `Special Lunch Amount: ₹${specialLunchAmount}\n` +
-      `Regular Dinner Amount: ₹${regularDinnerAmount}\n` +
-      `Special Dinner Amount: ₹${specialDinnerAmount}\n` +
+      `${calculationDetails}\n` +
       `Total Amount: ₹${totalAmount}\n` +
       `Paid Amount: ₹${paidAmount}\n` +
       `Remaining Amount: ₹${remainingAmount}\n` +
@@ -859,9 +685,6 @@ Note: Tiffin Bill ${selectedMonth}/${selectedYear} (DIRECT-UPI-ONLY)`;
   const handleMonthSelect = (month: number) => {
     setSelectedMonth(month);
     closeMonthPicker();
-    setPaymentAmount('');
-    setShowPaymentOptions(false);
-    // Reset bill status when month changes
     setBillStatus({
       isActualBill: false,
       hasBillData: false,
@@ -873,9 +696,6 @@ Note: Tiffin Bill ${selectedMonth}/${selectedYear} (DIRECT-UPI-ONLY)`;
   const handleYearSelect = (year: number) => {
     setSelectedYear(year);
     closeYearPicker();
-    setPaymentAmount('');
-    setShowPaymentOptions(false);
-    // Reset bill status when year changes
     setBillStatus({
       isActualBill: false,
       hasBillData: false,
@@ -966,44 +786,23 @@ Note: Tiffin Bill ${selectedMonth}/${selectedYear} (DIRECT-UPI-ONLY)`;
     };
   };
 
-  // Function to determine if preview should be shown - FIXED LOGIC
   const shouldShowPreview = (): boolean => {
-    // If loading, don't show anything yet
     if (billStatus.isLoading) return false;
-    
-    // If no bill data, don't show preview
     if (!billStatus.hasBillData) return false;
-    
-    // If it's an actual bill, don't show preview
     if (billStatus.isActualBill) return false;
-    
-    // Only show preview for current month
     if (!isCurrentMonth) return false;
-    
-    // Only show if we have valid data
     if (!hasValidBillData) return false;
-    
     return true;
   };
 
-  // Function to determine if final bill should be shown
   const shouldShowFinalBill = (): boolean => {
-    // If loading, don't show anything yet
     if (billStatus.isLoading) return false;
-    
-    // Must have bill data
     if (!billStatus.hasBillData) return false;
-    
-    // Must be an actual bill
     if (!billStatus.isActualBill) return false;
-    
-    // Must have valid data
     if (!hasValidBillData) return false;
-    
     return true;
   };
 
-  // Modal animations
   const monthModalTranslateY = monthModalAnim.interpolate({
     inputRange: [0, 1],
     outputRange: [300, 0],
@@ -1050,12 +849,12 @@ Note: Tiffin Bill ${selectedMonth}/${selectedYear} (DIRECT-UPI-ONLY)`;
         {loadError && !billStatus.isLoading && (
           <View style={styles.errorState}>
             <Ionicons name="warning-outline" size={48} color="#EF4444" />
-            <Text style={styles.errorText}>{loadError}</Text>
+            <Text weight="bold" style={styles.errorText}>{loadError}</Text>
             <TouchableOpacity 
               style={styles.retryButton}
               onPress={() => fetchBillData()}
             >
-              <Text style={styles.retryButtonText}>Retry</Text>
+              <Text weight="bold" style={styles.retryButtonText}>Retry</Text>
             </TouchableOpacity>
           </View>
         )}
@@ -1065,18 +864,17 @@ Note: Tiffin Bill ${selectedMonth}/${selectedYear} (DIRECT-UPI-ONLY)`;
           <View style={styles.periodHeader}>
             <View style={styles.periodTitleContainer}>
               <Ionicons name="calendar" size={20} color="#e71515ff" />
-              <Text style={styles.periodTitle}>Billing Period</Text>
+              <Text weight="bold" style={styles.periodTitle}>Billing Period</Text>
               
-              {/* Show badges based on actual bill status - FIXED LOGIC */}
               {shouldShowFinalBill() && (
                 <View style={styles.billTypeBadge}>
-                  <Text style={styles.billTypeText}>Final Bill</Text>
+                  <Text weight="bold" style={styles.billTypeText}>Final Bill</Text>
                 </View>
               )}
               
               {shouldShowPreview() && (
                 <View style={styles.previewBadge}>
-                  <Text style={styles.previewText}>Preview</Text>
+                  <Text weight="bold" style={styles.previewText}>Preview</Text>
                 </View>
               )}
             </View>
@@ -1089,7 +887,7 @@ Note: Tiffin Bill ${selectedMonth}/${selectedYear} (DIRECT-UPI-ONLY)`;
                 size={14} 
                 color="#8B5CF6" 
               />
-              <Text style={styles.serviceTypeText}>
+              <Text weight="bold" style={styles.serviceTypeText}>
                 {servesOnlyLunch ? 'Lunch Only Service' : 'Dinner Only Service'}
               </Text>
             </View>
@@ -1097,23 +895,23 @@ Note: Tiffin Bill ${selectedMonth}/${selectedYear} (DIRECT-UPI-ONLY)`;
 
           <View style={styles.pickerContainer}>
             <View style={styles.pickerWrapper}>
-              <Text style={styles.pickerLabel}>Month</Text>
+              <Text weight="bold" style={styles.pickerLabel}>Month</Text>
               <TouchableOpacity 
                 style={styles.pickerBox}
                 onPress={openMonthPicker}
               >
-                <Text style={styles.pickerText}>{months[selectedMonth - 1]}</Text>
+                <Text weight="bold" style={styles.pickerText}>{months[selectedMonth - 1]}</Text>
                 <Ionicons name="chevron-down" size={16} color="#64748b" />
               </TouchableOpacity>
             </View>
 
             <View style={styles.pickerWrapper}>
-              <Text style={styles.pickerLabel}>Year</Text>
+              <Text weight="bold" style={styles.pickerLabel}>Year</Text>
               <TouchableOpacity 
                 style={styles.pickerBox}
                 onPress={openYearPicker}
               >
-                <Text style={styles.pickerText}>{selectedYear}</Text>
+                <Text weight="bold" style={styles.pickerText}>{selectedYear}</Text>
                 <Ionicons name="chevron-down" size={16} color="#64748b" />
               </TouchableOpacity>
             </View>
@@ -1128,19 +926,19 @@ Note: Tiffin Bill ${selectedMonth}/${selectedYear} (DIRECT-UPI-ONLY)`;
             <View style={styles.emptyIconContainer}>
               <Ionicons name="receipt-outline" size={48} color="#94a3b8" />
             </View>
-            <Text style={styles.emptyTitle}>{emptyState.title}</Text>
-            <Text style={styles.emptyText}>{emptyState.text}</Text>
+            <Text weight="bold" style={styles.emptyTitle}>{emptyState.title}</Text>
+            <Text weight="bold" style={styles.emptyText}>{emptyState.text}</Text>
             {isPastMonth && !billStatus.isActualBill && (
               <View style={styles.infoBox}>
                 <Ionicons name="information-circle" size={20} color="#3B82F6" />
-                <Text style={styles.infoText}>
+                <Text weight="bold" style={styles.infoText}>
                   Bill was not generated for this month
                 </Text>
               </View>
             )}
             {servesOnlyLunch || servesOnlyDinner ? (
               <View style={styles.providerInfo}>
-                <Text style={styles.providerInfoText}>
+                <Text weight="bold" style={styles.providerInfoText}>
                   {servesOnlyLunch 
                     ? 'Your provider only serves lunch' 
                     : 'Your provider only serves dinner'
@@ -1155,8 +953,8 @@ Note: Tiffin Bill ${selectedMonth}/${selectedYear} (DIRECT-UPI-ONLY)`;
             <View style={styles.balanceCard}>
               <View style={styles.balanceHeader}>
                 <View>
-                  <Text style={styles.balanceLabel}>Total Amount Due</Text>
-                  <Text style={styles.balanceAmount}>₹{remainingAmount}</Text>
+                  <Text weight="bold" style={styles.balanceLabel}>Total Amount Due</Text>
+                  <Text weight="bold" style={styles.balanceAmount}>₹{remainingAmount}</Text>
                 </View>
                 <View style={[
                   styles.statusBadge,
@@ -1167,7 +965,7 @@ Note: Tiffin Bill ${selectedMonth}/${selectedYear} (DIRECT-UPI-ONLY)`;
                     size={16} 
                     color="#fff" 
                   />
-                  <Text style={styles.statusText}>
+                  <Text weight="bold" style={styles.statusText}>
                     {isFullyPaid ? 'Paid' : 'Pending'}
                   </Text>
                 </View>
@@ -1176,8 +974,8 @@ Note: Tiffin Bill ${selectedMonth}/${selectedYear} (DIRECT-UPI-ONLY)`;
               {totalAmount > 0 && (
                 <View style={styles.progressContainer}>
                   <View style={styles.progressLabels}>
-                    <Text style={styles.progressLabel}>Payment Progress</Text>
-                    <Text style={styles.progressPercentage}>{paymentPercentage}%</Text>
+                    <Text weight="bold" style={styles.progressLabel}>Payment Progress</Text>
+                    <Text weight='bold' style={styles.progressPercentage}>{paymentPercentage}%</Text>
                   </View>
                   <View style={styles.progressBar}>
                     <View 
@@ -1188,8 +986,8 @@ Note: Tiffin Bill ${selectedMonth}/${selectedYear} (DIRECT-UPI-ONLY)`;
                     />
                   </View>
                   <View style={styles.progressAmounts}>
-                    <Text style={styles.paidAmount}>₹{paidAmount} paid</Text>
-                    <Text style={styles.remainingAmount}>₹{remainingAmount} due</Text>
+                    <Text weight="bold" style={styles.paidAmount}>₹{paidAmount} paid</Text>
+                    <Text weight="bold" style={styles.remainingAmount}>₹{remainingAmount} due</Text>
                   </View>
                 </View>
               )}
@@ -1200,8 +998,8 @@ Note: Tiffin Bill ${selectedMonth}/${selectedYear} (DIRECT-UPI-ONLY)`;
                     <React.Fragment key={stat.label}>
                       <View style={styles.statItem}>
                         <Ionicons name={stat.icon as any} size={20} color={stat.color} />
-                        <Text style={styles.statValue}>{stat.value}</Text>
-                        <Text style={styles.statLabel}>{stat.label}</Text>
+                        <Text weight="bold" style={styles.statValue}>{stat.value}</Text>
+                        <Text weight="bold" style={styles.statLabel}>{stat.label}</Text>
                       </View>
                       {index < mealStats.length - 1 && (
                         <View style={styles.statDivider} />
@@ -1216,19 +1014,19 @@ Note: Tiffin Bill ${selectedMonth}/${selectedYear} (DIRECT-UPI-ONLY)`;
             {billingCalculations.length > 0 && (
               <View style={styles.calculationSection}>
                 <View style={styles.sectionHeader}>
-                  <Text style={styles.sectionTitle}>Billing Calculation</Text>
+                  <Text weight="bold" style={styles.sectionTitle}>Billing Calculation</Text>
                   <View style={styles.totalDaysBadge}>
-                    <Text style={styles.totalDaysText}>{totalTiffins} Days</Text>
+                    <Text weight="bold" style={styles.totalDaysText}>{totalTiffins} Days</Text>
                   </View>
                 </View>
 
                 <View style={styles.calculationTable}>
                   {/* Table Header */}
                   <View style={styles.tableHeader}>
-                    <Text style={[styles.tableHeaderText, styles.mealTypeColumn]}>Meal Type</Text>
-                    <Text style={[styles.tableHeaderText, styles.daysColumn]}>Days</Text>
-                    <Text style={[styles.tableHeaderText, styles.rateColumn]}>Rate</Text>
-                    <Text style={[styles.tableHeaderText, styles.amountColumn]}>Amount</Text>
+                    <Text weight="bold" style={[styles.tableHeaderText, styles.mealTypeColumn]}>Meal Type</Text>
+                    <Text weight="bold" style={[styles.tableHeaderText, styles.daysColumn]}>Days</Text>
+                    <Text weight="bold" style={[styles.tableHeaderText, styles.rateColumn]}>Rate</Text>
+                    <Text weight="bold" style={[styles.tableHeaderText, styles.amountColumn]}>Amount</Text>
                   </View>
 
                   {/* Calculation Rows */}
@@ -1240,9 +1038,9 @@ Note: Tiffin Bill ${selectedMonth}/${selectedYear} (DIRECT-UPI-ONLY)`;
                       <Text style={[styles.calculationText, styles.mealTypeColumn, item.type === 'special' && styles.specialText]}>
                         {item.label}
                       </Text>
-                      <Text style={[styles.calculationText, styles.daysColumn]}>{item.count}</Text>
-                      <Text style={[styles.calculationText, styles.rateColumn]}>₹{item.rate}</Text>
-                      <Text style={[styles.calculationText, styles.amountColumn, styles.amountText]}>
+                      <Text weight="bold" style={[styles.calculationText, styles.daysColumn]}>{item.count}</Text>
+                      <Text weight="bold" style={[styles.calculationText, styles.rateColumn]}>₹{item.rate}</Text>
+                      <Text weight="bold" style={[styles.calculationText, styles.amountColumn, styles.amountText]}>
                         ₹{item.amount}
                       </Text>
                     </View>
@@ -1252,12 +1050,12 @@ Note: Tiffin Bill ${selectedMonth}/${selectedYear} (DIRECT-UPI-ONLY)`;
                   {servesBoth && lunchAmount > 0 && dinnerAmount > 0 && (
                     <>
                       <View style={styles.subtotalRow}>
-                        <Text style={[styles.calculationText, styles.mealTypeColumn, styles.subtotalText]}>
+                        <Text weight='bold' style={[styles.calculationText, styles.mealTypeColumn, styles.subtotalText]}>
                           Lunch Subtotal
                         </Text>
-                        <Text style={[styles.calculationText, styles.daysColumn]}></Text>
-                        <Text style={[styles.calculationText, styles.rateColumn]}></Text>
-                        <Text style={[styles.calculationText, styles.amountColumn, styles.subtotalAmount]}>
+                        <Text weight="bold" style={[styles.calculationText, styles.daysColumn]}></Text>
+                        <Text weight="bold" style={[styles.calculationText, styles.rateColumn]}></Text>
+                        <Text weight="bold" style={[styles.calculationText, styles.amountColumn, styles.subtotalAmount]}>
                           ₹{lunchAmount}
                         </Text>
                       </View>
@@ -1265,9 +1063,9 @@ Note: Tiffin Bill ${selectedMonth}/${selectedYear} (DIRECT-UPI-ONLY)`;
                         <Text style={[styles.calculationText, styles.mealTypeColumn, styles.subtotalText]}>
                           Dinner Subtotal
                         </Text>
-                        <Text style={[styles.calculationText, styles.daysColumn]}></Text>
-                        <Text style={[styles.calculationText, styles.rateColumn]}></Text>
-                        <Text style={[styles.calculationText, styles.amountColumn, styles.subtotalAmount]}>
+                        <Text weight="bold" style={[styles.calculationText, styles.daysColumn]}></Text>
+                        <Text weight="bold" style={[styles.calculationText, styles.rateColumn]}></Text>
+                        <Text weight="bold" style={[styles.calculationText, styles.amountColumn, styles.subtotalAmount]}>
                           ₹{dinnerAmount}
                         </Text>
                       </View>
@@ -1277,12 +1075,12 @@ Note: Tiffin Bill ${selectedMonth}/${selectedYear} (DIRECT-UPI-ONLY)`;
                   {/* Total Row */}
                   {totalAmount > 0 && (
                     <View style={styles.totalRow}>
-                      <Text style={[styles.calculationText, styles.mealTypeColumn, styles.totalText]}>
+                      <Text weight="bold" style={[styles.calculationText, styles.mealTypeColumn, styles.totalText]}>
                         GRAND TOTAL
                       </Text>
-                      <Text style={[styles.calculationText, styles.daysColumn]}></Text>
-                      <Text style={[styles.calculationText, styles.rateColumn]}></Text>
-                      <Text style={[styles.calculationText, styles.amountColumn, styles.totalAmount]}>
+                      <Text weight="bold" style={[styles.calculationText, styles.daysColumn]}></Text>
+                      <Text weight="bold" style={[styles.calculationText, styles.rateColumn]}></Text>
+                      <Text weight="bold" style={[styles.calculationText, styles.amountColumn, styles.totalAmount]}>
                         ₹{totalAmount}
                       </Text>
                     </View>
@@ -1301,12 +1099,12 @@ Note: Tiffin Bill ${selectedMonth}/${selectedYear} (DIRECT-UPI-ONLY)`;
                 >
                   <View style={[styles.actionIcon, styles.invoiceIcon]}>
                     {downloadingInvoice ? (
-                      <DashboardInlinePaymentLoading title="Generating..." />
+                      <ActivityIndicator size="small" color="#e71515ff" />
                     ) : (
                       <Ionicons name="document-text" size={24} color="#e71515ff" />
                     )}
                   </View>
-                  <Text style={styles.actionText}>
+                  <Text weight="bold" style={styles.actionText}>
                     {downloadingInvoice ? 'Generating...' : 'Download Invoice'}
                   </Text>
                 </TouchableOpacity>
@@ -1317,22 +1115,21 @@ Note: Tiffin Bill ${selectedMonth}/${selectedYear} (DIRECT-UPI-ONLY)`;
                   <View style={[styles.actionIcon, styles.detailsIcon]}>
                     <Ionicons name="information-circle" size={24} color="#e71515ff" />
                   </View>
-                  <Text style={styles.actionText}>Bill Details</Text>
+                  <Text weight="bold" style={styles.actionText}>Bill Details</Text>
                 </TouchableOpacity>
               )}
             </View>
 
-            {/* Payment Section - Only show if bill is actual (not preview) and not fully paid */}
-            {billStatus.isActualBill && !isFullyPaid && remainingAmount > 0 && (
+            {/* Payment Section */}
+            {/* {billStatus.isActualBill && !isFullyPaid && remainingAmount > 0 && (
               <View style={styles.paymentSection}>
-                <Text style={styles.sectionTitle}>Make Payment</Text>
+                <Text weight="bold" style={styles.sectionTitle}>Make Payment</Text>
                 
-                {/* Payment Status */}
                 <View style={styles.paymentStatusBox}>
                   <Ionicons name="wallet-outline" size={24} color="#e71515ff" />
                   <View style={styles.paymentStatusText}>
-                    <Text style={styles.paymentAmountDue}>₹{remainingAmount} Due</Text>
-                    <Text style={styles.paymentNote}>
+                    <Text weight="bold" style={styles.paymentAmountDue}>₹{remainingAmount} Due</Text>
+                    <Text weight="bold" style={styles.paymentNote}>
                       {remainingAmount > 2000 
                         ? "For payments above ₹2,000, use direct UPI payment" 
                         : "Choose a payment method below"}
@@ -1340,7 +1137,6 @@ Note: Tiffin Bill ${selectedMonth}/${selectedYear} (DIRECT-UPI-ONLY)`;
                   </View>
                 </View>
 
-                {/* Payment Methods */}
                 <View style={styles.paymentMethodsContainer}>
                   <TouchableOpacity
                     style={styles.paymentMethodCard}
@@ -1351,12 +1147,12 @@ Note: Tiffin Bill ${selectedMonth}/${selectedYear} (DIRECT-UPI-ONLY)`;
                       <Ionicons name="phone-portrait" size={28} color="#0aa123" />
                     </View>
                     <View style={styles.paymentMethodDetails}>
-                      <Text style={styles.paymentMethodTitle}>Pay with UPI</Text>
-                      <Text style={styles.paymentMethodSubtitle}>
+                      <Text weight="bold" style={styles.paymentMethodTitle}>Pay with UPI</Text>
+                      <Text weight="bold" style={styles.paymentMethodSubtitle}>
                         Google Pay, PhonePe, Paytm, or any UPI app
                       </Text>
                       <Text style={styles.paymentMethodInfo}>
-                        Direct app-to-app payment (No ₹2,000 limit)
+                        Direct app-to-app payment
                       </Text>
                     </View>
                     {generatingLink ? (
@@ -1366,40 +1162,19 @@ Note: Tiffin Bill ${selectedMonth}/${selectedYear} (DIRECT-UPI-ONLY)`;
                     )}
                   </TouchableOpacity>
 
-                  {remainingAmount <= 2000 && (
-                    <TouchableOpacity
-                      style={[styles.paymentMethodCard, styles.qrMethodCard]}
-                      onPress={handleGenerateQRPayment}
-                    >
-                      <View style={styles.paymentMethodIconContainer}>
-                        <Ionicons name="qr-code" size={28} color="#e71515ff" />
-                      </View>
-                      <View style={styles.paymentMethodDetails}>
-                        <Text style={styles.paymentMethodTitle}>Scan QR Code</Text>
-                        <Text style={styles.paymentMethodSubtitle}>
-                          Scan QR code with any UPI app
-                        </Text>
-                        <Text style={styles.paymentMethodInfo}>
-                          Only for payments up to ₹2,000
-                        </Text>
-                      </View>
-                      <Ionicons name="chevron-forward" size={20} color="#64748b" />
-                    </TouchableOpacity>
-                  )}
-
                   <TouchableOpacity
                     style={[styles.paymentMethodCard, styles.cashMethodCard]}
-                    onPress={() => handlePay('cash')}
+                    onPress={handleCashPayment}
                   >
                     <View style={styles.paymentMethodIconContainer}>
                       <Ionicons name="cash" size={28} color="#10B981" />
                     </View>
                     <View style={styles.paymentMethodDetails}>
-                      <Text style={styles.paymentMethodTitle}>Pay with Cash</Text>
-                      <Text style={styles.paymentMethodSubtitle}>
+                      <Text weight="bold" style={styles.paymentMethodTitle}>Pay with Cash</Text>
+                      <Text weight="bold" style={styles.paymentMethodSubtitle}>
                         Mark as paid after cash payment
                       </Text>
-                      <Text style={styles.paymentMethodInfo}>
+                      <Text weight='bold' style={styles.paymentMethodInfo}>
                         Contact provider for cash payment
                       </Text>
                     </View>
@@ -1407,23 +1182,22 @@ Note: Tiffin Bill ${selectedMonth}/${selectedYear} (DIRECT-UPI-ONLY)`;
                   </TouchableOpacity>
                 </View>
 
-                {/* Important Notice */}
                 {remainingAmount > 2000 && (
                   <View style={styles.importantNotice}>
                     <Ionicons name="information-circle" size={20} color="#F59E0B" />
-                    <Text style={styles.noticeText}>
-                      For payments above ₹2,000, use "Pay with UPI" option to avoid gallery QR code restrictions
+                    <Text weight='bold' style={styles.noticeText}>
+                      For payments above ₹2,000, use "Pay with UPI" option
                     </Text>
                   </View>
                 )}
               </View>
-            )}
+            )} */}
 
-            {/* Payment History - Only show for actual bills */}
+            {/* Payment History */}
             {billStatus.isActualBill && monthlyBill?.payments && monthlyBill.payments.length > 0 && (
               <View style={styles.historySection}>
                 <View style={styles.sectionHeader}>
-                  <Text style={styles.sectionTitle}>Payment History</Text>
+                  <Text weight='bold' style={styles.sectionTitle}>Payment History</Text>
                   <View style={styles.paymentCount}>
                     <Text style={styles.paymentCountText}>{monthlyBill.payments.length}</Text>
                   </View>
@@ -1436,27 +1210,23 @@ Note: Tiffin Bill ${selectedMonth}/${selectedYear} (DIRECT-UPI-ONLY)`;
                         styles.paymentIcon,
                         payment.method === 'cash' 
                           ? styles.cashPayment 
-                          : payment.method === 'upi' 
-                          ? styles.upiPayment 
-                          : styles.cardPayment
+                          : styles.upiPayment
                       ]}>
                         {payment.method === 'cash' ? (
                           <FontAwesome5 name="money-bill-wave" size={16} color="#0aa123" />
-                        ) : payment.method === 'upi' ? (
-                          <FontAwesome5 name="mobile-alt" size={16} color="#0aa123" />
                         ) : (
-                          <FontAwesome5 name="credit-card" size={14} color="#0aa123" />
+                          <FontAwesome5 name="mobile-alt" size={16} color="#0aa123" />
                         )}
                       </View>
                       <View style={styles.paymentDetails}>
-                        <Text style={styles.paymentAmount}>₹{payment.amount}</Text>
-                        <Text style={styles.paymentMethod}>
+                        <Text weight='bold' style={styles.paymentAmount}>₹{payment.amount}</Text>
+                        <Text weight='bold' style={styles.paymentMethod}>
                           {payment.method?.charAt(0).toUpperCase() + payment.method?.slice(1) || 'Payment'}
                         </Text>
                       </View>
                     </View>
                     <View style={styles.paymentRight}>
-                      <Text style={styles.paymentDate}>
+                      <Text weight='bold' style={styles.paymentDate}>
                         {new Date(payment.paidOn || payment.createdAt).toLocaleDateString('en-IN', {
                           day: '2-digit',
                           month: 'short',
@@ -1487,13 +1257,20 @@ Note: Tiffin Bill ${selectedMonth}/${selectedYear} (DIRECT-UPI-ONLY)`;
         transparent
         animationType="none"
         onRequestClose={closeMonthPicker}
+        statusBarTranslucent={true}
       >
         <View style={styles.modalContainer}>
           <TouchableOpacity 
-            style={styles.modalBackdrop}
+            style={styles.modalBackdropTouchable}
             onPress={closeMonthPicker}
+            activeOpacity={1}
           >
-            <Animated.View style={[styles.modalBackdrop, { opacity: backdropOpacity }]} />
+            <Animated.View 
+              style={[
+                styles.modalBackdrop,
+                { opacity: backdropOpacity }
+              ]} 
+            />
           </TouchableOpacity>
           
           <Animated.View 
@@ -1504,8 +1281,10 @@ Note: Tiffin Bill ${selectedMonth}/${selectedYear} (DIRECT-UPI-ONLY)`;
           >
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Select Month</Text>
-              <TouchableOpacity onPress={closeMonthPicker} style={styles.closeButton}>
-                <Ionicons name="close" size={24} color="#64748b" />
+              <TouchableOpacity onPress={closeMonthPicker} style={styles.circularCloseButton}>
+                <View style={styles.circleContainer}>
+                  <Ionicons name="close" size={20} color="#fff" />
+                </View>
               </TouchableOpacity>
             </View>
             
@@ -1541,13 +1320,20 @@ Note: Tiffin Bill ${selectedMonth}/${selectedYear} (DIRECT-UPI-ONLY)`;
         transparent
         animationType="none"
         onRequestClose={closeYearPicker}
+        statusBarTranslucent={true}
       >
         <View style={styles.modalContainer}>
           <TouchableOpacity 
-            style={styles.modalBackdrop}
+            style={styles.modalBackdropTouchable}
             onPress={closeYearPicker}
+            activeOpacity={1}
           >
-            <Animated.View style={[styles.modalBackdrop, { opacity: backdropOpacity }]} />
+            <Animated.View 
+              style={[
+                styles.modalBackdrop,
+                { opacity: backdropOpacity }
+              ]} 
+            />
           </TouchableOpacity>
           
           <Animated.View 
@@ -1558,8 +1344,10 @@ Note: Tiffin Bill ${selectedMonth}/${selectedYear} (DIRECT-UPI-ONLY)`;
           >
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Select Year</Text>
-              <TouchableOpacity onPress={closeYearPicker} style={styles.closeButton}>
-                <Ionicons name="close" size={24} color="#64748b" />
+              <TouchableOpacity onPress={closeYearPicker} style={styles.circularCloseButton}>
+                <View style={styles.circleContainer}>
+                  <Ionicons name="close" size={20} color="#ffff" />
+                </View>
               </TouchableOpacity>
             </View>
             
@@ -1594,6 +1382,8 @@ Note: Tiffin Bill ${selectedMonth}/${selectedYear} (DIRECT-UPI-ONLY)`;
 
 // Styles remain exactly the same as in your original code
 const styles = StyleSheet.create({
+  // ... (ALL YOUR EXISTING STYLES REMAIN EXACTLY THE SAME)
+  // Copy all styles from your original code exactly as they are
   container: {
     flex: 1,
     backgroundColor: '#f8fafc',
@@ -1630,7 +1420,7 @@ const styles = StyleSheet.create({
   },
   scrollContentContainer: {
     padding: 16,
-    paddingTop: 20,
+    paddingTop: 150,
     paddingBottom: 100,
   },
   periodCard: {
@@ -1710,19 +1500,33 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   modalBackdrop: {
+    flex:1,
+    backgroundColor: '#0707079a',
+  },
+    modalBackdropTouchable: {
     position: 'absolute',
     top: 0,
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: '#00000054',
   },
-  modalContent: {
+   modalContent: {
     backgroundColor: '#fff',
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,
     maxHeight: '60%',
     minHeight: '40%',
+    ...Platform.select({
+      android: {
+        elevation: 24,
+      },
+      ios: {
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: -2 },
+        shadowOpacity: 0.1,
+        shadowRadius: 8,
+      },
+    }),
   },
   modalHeader: {
     flexDirection: 'row',
@@ -2042,7 +1846,6 @@ const styles = StyleSheet.create({
   totalText: {
     fontWeight: '800',
     color: '#1e293b',
-    fontFamily: 'Times New Roman',
     fontSize: 15,
   },
   totalAmount: {
@@ -2561,6 +2364,29 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     fontStyle: 'italic',
     marginTop: 8,
+  },
+   circularCloseButton: {
+    padding: 4,
+  },
+  
+  circleContainer: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#e71515ff',
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+  },
+  
+  checkmarkCircle: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: '#e71515ff',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
 });
 

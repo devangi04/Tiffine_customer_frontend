@@ -76,9 +76,9 @@ const Header: React.FC<HeaderProps> = ({
           )}
 
           <View style={styles.headerTitleContainer}>
-            <Text style={[styles.headerTitle, { color: textColor }]}>{title}</Text>
+            <Text weight="bold" style={[styles.headerTitle, { color: textColor }]}>{title}</Text>
             {subtitle && (
-              <Text style={[styles.headerSubtitle, { color: subtitleColor }]}>{subtitle}</Text>
+              <Text weight="bold" style={[styles.headerSubtitle, { color: subtitleColor }]}>{subtitle}</Text>
             )}
           </View>
 

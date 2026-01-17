@@ -12,7 +12,7 @@ console.log('🔗 API URL:', API_URL);
 console.log('🔗 Customer API URL:', CUSTOMER_API_URL);
 console.log('🔗 Socket URL:', SOCKET_URL);
 
-const TUNNEL_URL = 'https://tiffine-customer-backend.onrender.com';
+const TUNNEL_URL = 'http://192.168.1.3:5001';
 
 // Validate environment variables
 const validateEnv = () => {

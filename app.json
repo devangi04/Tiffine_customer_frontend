@@ -7,6 +7,14 @@
     "icon": "./assets/images/icon.png",
     "userInterfaceStyle": "automatic",
     "scheme": "tiffine",
+    "splash": {
+      "image": "./assets/images/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#ffffff"
+    },
+    "assetBundlePatterns": [
+      "**/*"
+    ],
 
     "android": {
       "package": "com.triospheretech.tiffinecustomer",
@@ -16,14 +24,18 @@
         "backgroundImage": "./assets/images/android-icon-background.png",
         "backgroundColor": "#0C831F"
       },
-      "googleServicesFile": "./google-services.json", // ✅ ADD THIS LINE
+      "googleServicesFile": "./google-services.json",
       "useNextNotificationsApi": true,
       "permissions": [
         "RECEIVE_BOOT_COMPLETED",
-  "WAKE_LOCK",
-  "INTERNET",
-  "ACCESS_NETWORK_STATE"
-      ]
+        "WAKE_LOCK",
+        "INTERNET",
+        "ACCESS_NETWORK_STATE",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.MANAGE_EXTERNAL_STORAGE"
+      ],
+      "newArchEnabled": false
     },
 
     "ios": {
@@ -31,49 +43,64 @@
       "buildNumber": "1.0.0",
       "supportsTablet": true,
       "userInterfaceStyle": "automatic",
-      "infoPlist": { 
-        "UIBackgroundModes": ["remote-notification"]
+      "infoPlist": {
+        "UIBackgroundModes": ["remote-notification"],
+         "UIFileSharingEnabled": true,
+    "LSSupportsOpeningDocumentsInPlace": true,
+        "NSPhotoLibraryUsageDescription": "Allow $(PRODUCT_NAME) to save invoices to your photos.",
+        "NSPhotoLibraryAddUsageDescription": "Allow $(PRODUCT_NAME) to save invoices.",
+        "NSDocumentsFolderUsageDescription": "Allow $(PRODUCT_NAME) to save PDF files.",
+        "NSCameraUsageDescription": "Allow $(PRODUCT_NAME) to access camera for profile photos."
       }
     },
 
-   "plugins": [
+    "plugins": [
       "expo-router",
-      [
-        "expo-splash-screen",
-        {
-          "image": "./assets/images/splash-icon.png",
-          "resizeMode": "contain",
-          "backgroundColor": "#ffffff"
-        }
-      ],
       "expo-font",
       [
         "expo-notifications",
         {
           "icon": "./assets/images/notification.png",
           "color": "#ffffff",
-          "androidMode": "default", 
+          "androidMode": "default",
           "androidCollapsedTitle": "New Notification"
         }
       ],
       [
-        "expo-build-properties", 
+        "expo-build-properties",
         {
           "android": {
             "compileSdkVersion": 35,
             "targetSdkVersion": 35,
             "buildToolsVersion": "35.0.0",
             "enableProguardInReleaseBuilds": true,
-            "extraMavenRepos": []
+            "extraMavenRepos": [],
+            "usesCleartextTraffic": true
           },
           "ios": {
-            "deploymentTarget": "15.1"
+            "deploymentTarget": "15.1",
+            "usesAppleSignIn": false
           }
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Allow $(PRODUCT_NAME) to save invoices to your photos.",
+          "savePhotosPermission": "Allow $(PRODUCT_NAME) to save invoices.",
+          "isAccessMediaLocationEnabled": true
         }
       ]
     ],
 
+    "experiments": {
+      "typedRoutes": true
+    },
+
     "extra": {
+      "router": {
+        "origin": false
+      },
       "eas": {
         "projectId": "3ba7a43c-5bac-49f8-8c41-649d5332cf61"
       }

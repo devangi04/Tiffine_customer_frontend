@@ -8,30 +8,38 @@ import { combineReducers } from 'redux';
 import customerSlice from './slices/customerslice';
 import menuReducer from './slices/sentmenuslice';
 import responseTimingReducer from './slices/responsetimingslice';
-// Remove this import: import responseHistorySlice from "./slices/responsehistoryslice";
+import appReducer from './slices/appslice'; // ✅ This import is correct
 
-// In your store/index.ts
+// Customer persist config
 const customerPersistConfig = {
   key: 'customer',
   storage: AsyncStorage,
   whitelist: [
     'currentCustomer', 
-    'responseHistory', // Make sure this is included
+    'responseHistory',
     'monthlyBill', 
     'providerPreferences',
-    'token' // Also persist token
+    'token'
   ],
 };
 
-// Create persisted customer reducer
-const persistedCustomerReducer = persistReducer(customerPersistConfig, customerSlice);
+// App persist config (ADD THIS)
+const appPersistConfig = {
+  key: 'app',
+  storage: AsyncStorage,
+  whitelist: ['hasCompletedWelcome'], // Only persist welcome status
+};
 
-// Combine all reducers
+// Create persisted reducers
+const persistedCustomerReducer = persistReducer(customerPersistConfig, customerSlice);
+const persistedAppReducer = persistReducer(appPersistConfig, appReducer); // ✅ Create persisted app reducer
+
+// Combine all reducers (UPDATE THIS)
 const rootReducer = combineReducers({
   customer: persistedCustomerReducer,
   menu: menuReducer,
   responseTiming: responseTimingReducer,
-  // Remove this: responseHistory: responseHistorySlice,
+  app: persistedAppReducer, // ✅ Add app reducer here
 });
 
 export const store = configureStore({

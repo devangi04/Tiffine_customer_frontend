@@ -2,7 +2,6 @@ import React, { useEffect, useState, useRef, useMemo, useCallback } from "react"
 import {
   View,
   ScrollView,
-  ActivityIndicator,
   StyleSheet,
   TouchableOpacity,
   StatusBar,
@@ -16,7 +15,13 @@ import { RootState, AppDispatch } from "../app/store/store";
 import { fetchTodaysMenu } from "../app/store/slices/sentmenuslice";
 import { fetchMealCutoffTimes } from "../app/store/slices/responsetimingslice";
 import { Text } from '@/components/ui/ztext';
-import { DashboardLoading, DashboardCardLoading, DashboardInlineLoading, DashboardStatsSkeleton } from '@/components/loading';
+
+import { 
+  DashboardLoading, 
+  DashboardStatsSkeleton,
+  MenuCardSkeleton,
+  BillCardSkeleton 
+} from '@/components/loading';
 import { 
   fetchMonthlyBill, 
   fetchBillPreview, 
@@ -29,23 +34,16 @@ import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { useCountdownTimer } from "../app/store/slices/usecountdowntimer";
 import LottieView from 'lottie-react-native';
 import { Image } from 'expo-image';
+import * as SplashScreen from 'expo-splash-screen';
 
-// ✅ Import socket functions
-// In your Dashboard component imports
+// Socket imports
 import { 
   joinSocketRoom, 
-  listenForNotifications, 
-  requestNotificationPermissions,
-  joinBillRoom, // ✅ Add this
-  listenForBillNotifications,
-  registerForPushNotifications, 
-  sendPushTokenToServer,
-  setupNotificationListeners,  // ✅ Add this
-  testBillNotification,
-  testPushNotification,
-  initializePushNotifications
-} from './utils/socket'; 
-// Adjust path as needed
+  joinBillRoom,
+  setupNotificationListeners,
+} from './utils/socket';
+import { SafeAreaView } from "react-native-safe-area-context";
+
 const { width } = Dimensions.get("window");
 
 // Slogans data
@@ -88,17 +86,11 @@ const sortCategories = (categories: any[]) => {
 };
 
 // Category Icon Component
-interface CategoryIconProps {
-  categoryName: string;
-  size?: number;
-  color?: string;
-}
-
-const CategoryIcon: React.FC<CategoryIconProps> = ({ 
+const CategoryIcon = ({ 
   categoryName, 
   size = 16, 
   color = "#6B7280" 
-}) => {
+}: CategoryIconProps) => {
   if (!categoryName) {
     return <Ionicons name="restaurant-outline" size={size} color={color} />;
   }
@@ -123,6 +115,72 @@ const CategoryIcon: React.FC<CategoryIconProps> = ({
   }
 };
 
+interface CategoryIconProps {
+  categoryName: string;
+  size?: number;
+  color?: string;
+}
+
+// Menu Item Component
+const MenuItem = React.memo(({ category, index }: { category: any, index: number }) => (
+  <View 
+    style={[
+      styles.compactCategory,
+      index >= 3 && styles.blurredCategory
+    ]}
+  >
+    <View style={styles.categoryHeader}>
+      <CategoryIcon 
+        categoryName={category.categoryName} 
+        size={16} 
+        color={index >= 3 ? "#D1D5DB" : "#6B7280"} 
+      />
+      <Text weight="bold" style={[
+        styles.compactCategoryName,
+        index >= 3 && styles.blurredText
+      ]}>
+        {category.categoryName ? capitalizeFirst(category.categoryName) : 'Category'}
+      </Text>
+    </View>
+    <Text weight="bold" style={[
+      styles.compactDishes,
+      index >= 3 && styles.blurredText
+    ]}>
+      {category.dishes?.slice(0, 2).map(dish => capitalizeFirst(dish.dishName)).join(', ')}
+      {category.dishes?.length > 2 && ` +${category.dishes.length - 2} more`}
+    </Text>
+  </View>
+));
+
+// Quick Stat Item Component
+const QuickStatItem = ({ 
+  number, 
+  label, 
+  imageSource 
+}: { 
+  number: string | number, 
+  label: string, 
+  imageSource: any 
+}) => (
+  <View style={styles.quickStat}>
+    <View style={styles.statContent}>
+      <View style={styles.textContent}>
+        <Text weight="bold" style={styles.quickStatNumber}>{number}</Text>
+        <Text weight="bold" style={styles.quickStatLabel}>{label}</Text>
+      </View>
+      <View style={styles.imageContent}>
+        <Image
+          source={imageSource}
+          contentFit="contain"
+          style={styles.sideImage}
+          transition={100}
+          cachePolicy="memory-disk"
+        />
+      </View>
+    </View>
+  </View>
+);
+
 const Dashboard = () => {
   const dispatch = useDispatch<AppDispatch>();
   const router = useRouter();
@@ -145,20 +203,37 @@ const Dashboard = () => {
     token 
   } = useSelector((state: RootState) => state.customer);
 
-  const { todaysMenu, menuData, loading, error } = useSelector(
+  const { todaysMenu, menuData, loading: menuLoading, error } = useSelector(
     (state: RootState) => state.menu
   );
   const { timing, loading: timingLoading } = useSelector(
     (state: RootState) => state.responseTiming
   );
 
+  // State for performance optimization
+  const [isReady, setIsReady] = useState(false);
+  const [showSplash, setShowSplash] = useState(true);
+  const [sortedMenu, setSortedMenu] = useState<any[]>([]);
+  const [currentSloganIndex, setCurrentSloganIndex] = useState(0);
+  const fadeAnim = useRef(new Animated.Value(1)).current;
+  const [socketConnected, setSocketConnected] = useState(false);
+
+  // Combined loading state - simplified
+  const isLoading = useMemo(() => 
+    menuLoading || timingLoading || responseLoading || billingLoading || preferencesLoading
+  , [menuLoading, timingLoading, responseLoading, billingLoading, preferencesLoading]);
+
+  // Determine if critical data is loaded
+  const isCriticalDataLoaded = useMemo(() => 
+    !menuLoading && !timingLoading && menuData !== null
+  , [menuLoading, timingLoading, menuData]);
+
   // Determine meal type from menu data
   const menuMealType = useMemo(() => {
     if (menuData?.mealType) {
-      return menuData.mealType; // 'lunch' or 'dinner' from backend
+      return menuData.mealType;
     }
     
-    // Fallback: Use provider preferences
     const servesLunch = providerPreferences?.mealService?.lunch?.enabled || false;
     const servesDinner = providerPreferences?.mealService?.dinner?.enabled || false;
     const servesOnlyLunch = servesLunch && !servesDinner;
@@ -167,10 +242,8 @@ const Dashboard = () => {
     if (servesOnlyLunch) return 'lunch';
     if (servesOnlyDinner) return 'dinner';
     
-    // Default to lunch (or you could make this configurable)
     return 'lunch';
   }, [menuData, providerPreferences]);
-
 
   // Use the correct meal type for countdown timer
   const {
@@ -182,22 +255,35 @@ const Dashboard = () => {
   } = useCountdownTimer(menuMealType);
 
   // Get provider meal service preferences
-  const servesLunch = providerPreferences?.mealService?.lunch?.enabled || false;
-  const servesDinner = providerPreferences?.mealService?.dinner?.enabled || false;
-  const servesOnlyLunch = servesLunch && !servesDinner;
-  const servesOnlyDinner = !servesLunch && servesDinner;
-  const servesBoth = servesLunch && servesDinner;
+  const mealPreferences = useMemo(() => {
+    const servesLunch = providerPreferences?.mealService?.lunch?.enabled || false;
+    const servesDinner = providerPreferences?.mealService?.dinner?.enabled || false;
+    return {
+      servesLunch,
+      servesDinner,
+      servesOnlyLunch: servesLunch && !servesDinner,
+      servesOnlyDinner: !servesLunch && servesDinner,
+      servesBoth: servesLunch && servesDinner,
+      lunchPrice: providerPreferences?.mealService?.lunch?.price || 0,
+      dinnerPrice: providerPreferences?.mealService?.dinner?.price || 0,
+    };
+  }, [providerPreferences]);
 
-  const lunchPrice = providerPreferences?.mealService?.lunch?.price || 0;
-  const dinnerPrice = providerPreferences?.mealService?.dinner?.price || 0;
-
-  // Slogan carousel state
-  const [currentSloganIndex, setCurrentSloganIndex] = useState(0);
-  const fadeAnim = useRef(new Animated.Value(1)).current;
-
-  // Socket state
-  const [socketConnected, setSocketConnected] = useState(false);
-  const [lastNotification, setLastNotification] = useState<any>(null);
+  // Get today's response for the specific meal type
+  const todaysResponse = useMemo(() => {
+    if (!responseHistory || !Array.isArray(responseHistory)) return null;
+    
+    const today = new Date().toISOString().split('T')[0];
+    
+    return responseHistory.find(response => {
+      try {
+        const responseDate = new Date(response.createdAt).toISOString().split('T')[0];
+        return responseDate === today && response.mealType === menuMealType;
+      } catch (error) {
+        return false;
+      }
+    })?.status || null;
+  }, [responseHistory, menuMealType]);
 
   // Calculate monthly stats from responseHistory
   const monthlyStats = useMemo(() => {
@@ -225,166 +311,107 @@ const Dashboard = () => {
     };
   }, [responseHistory]);
 
-
-useEffect(() => {
-  if (!customerId) return;
-
-  console.log('📡 Setting up all socket connections for customer:', customerId);
-  
-  // ✅ NEW: Use the initializePushNotifications function
- // ✅ NEW: Use the initializePushNotifications function
-// ✅ CORRECTED: Use individual functions that actually exist
-const setupAllNotifications = async () => {
-  try {
-    // 1. Request notification permissions
-    await requestNotificationPermissions();
+  // Get pricing information
+  const pricingInfo = useMemo(() => {
+    if (!menuData) return null;
     
-    // 2. Register for push notifications
-    const pushToken = await registerForPushNotifications();
-    
-    // 3. Send token to server
-    if (pushToken && customerId) {
-      await sendPushTokenToServer(customerId, pushToken);
+    if (menuData.isSpecialPricing || menuData.pricing?.isSpecialPrice) {
+      return {
+        price: menuData.pricing?.price || 0,
+        // originalPrice: menuData.pricing?.originalPrice || menuData.pricing?.price || 0,
+        isSpecial: true,
+      };
     }
     
-    // 4. Setup notification listeners
-    setupNotificationListeners(router);
-    
-    console.log('✅ Push notifications initialized successfully');
-  } catch (error) {
-    console.error('❌ Error setting up push notifications:', error);
-  }
-};
+    return {
+      price: menuData.pricing?.price || 0,
+      isSpecial: false
+    };
+  }, [menuData]);
 
-setupAllNotifications();
-
-
-  
-  // Existing socket setup
-  joinSocketRoom(customerId);
-  joinBillRoom(customerId);
-  
-  listenForNotifications((notificationData) => {
-    console.log('🔔 Menu notification received:', notificationData);
-    
-    if (providerId) {
-      dispatch(fetchTodaysMenu(providerId));
-    }
-    
-    // Optional: Show alert only for socket notifications (not push)
-    Alert.alert(
-      notificationData.title || 'New Menu Available',
-      notificationData.message || 'Your provider has sent a new menu',
-      [
-        {
-          text: 'View Menu',
-          onPress: () => router.push('/response')
-        },
-        { text: 'OK', style: 'cancel' }
-      ]
-    );
-  });
-
-  listenForBillNotifications((billData) => {
-    console.log('💰 Bill notification received:', billData);
-    
-    if (customerId) {
-      dispatch(fetchBillPreview({ customerId }));
-    }
-    
-    // Optional: Show alert
-    Alert.alert(
-      billData.title || "Bill Generated",
-      billData.message || "Your monthly bill is ready",
-      [
-        {
-          text: 'View Bill',
-          onPress: () => router.push('/history')
-        },
-        { text: 'OK', style: 'cancel' }
-      ]
-    );
-  });
-
-  setSocketConnected(true);
-
-  return () => {
-    console.log('Cleaning up socket connections');
-  };
-}, [customerId, providerId, dispatch, router]);
-
-
-  // Get today's response for the specific meal type
-  const todaysResponse = useMemo(() => {
-    if (!responseHistory || !Array.isArray(responseHistory)) return null;
-    
-    const today = new Date().toISOString().split('T')[0];
-    
-    const todayResponse = responseHistory.find(response => {
+  // Initialize component - OPTIMIZED
+  useEffect(() => {
+    const initializeDashboard = async () => {
       try {
-        const responseDate = new Date(response.createdAt).toISOString().split('T')[0];
-        return responseDate === today && response.mealType === menuMealType;
+        // Keep splash screen visible initially
+        if (showSplash) {
+          await SplashScreen.preventAutoHideAsync();
+        }
+
+        // Load all data in parallel
+        const loadPromises = [];
+        
+        if (providerId) {
+          loadPromises.push(
+            Promise.allSettled([
+              dispatch(fetchTodaysMenu(providerId)),
+              dispatch(fetchMealCutoffTimes(providerId)),
+              dispatch(fetchProviderPreferences(providerId))
+            ])
+          );
+        }
+
+        if (customerId && token) {
+          loadPromises.push(
+            Promise.allSettled([
+              dispatch(fetchResponseHistory({ customerId })),
+              dispatch(fetchBillPreview({ customerId }))
+            ])
+          );
+        }
+
+        // Execute all data loading
+        await Promise.all(loadPromises);
+        
+        // Hide splash screen after short delay for smooth transition
+        setTimeout(async () => {
+          await SplashScreen.hideAsync();
+          setShowSplash(false);
+          setIsReady(true);
+        }, 300);
+        
       } catch (error) {
-        return false;
+        console.error('Dashboard initialization error:', error);
+        // Hide splash screen even if there's an error
+        await SplashScreen.hideAsync();
+        setShowSplash(false);
+        setIsReady(true);
       }
-    });
+    };
+
+    initializeDashboard();
+  }, [providerId, customerId, token]);
+
+  // Setup socket connections
+  useEffect(() => {
+    if (!customerId || socketConnected) return;
+
+    const setupSocket = () => {
+      try {
+        joinSocketRoom(customerId);
+        joinBillRoom(customerId);
+        setupNotificationListeners(router);
+        setSocketConnected(true);
+      } catch (error) {
+        console.error('Socket setup error:', error);
+      }
+    };
     
-    return todayResponse ? todayResponse.status : null;
-  }, [responseHistory, menuMealType]);
-
-  // ✅ SOCKET SETUP - Initialize socket connection
-
-  useEffect(() => {
-    // Load menu data and provider preferences
-    if (providerId) {
-      dispatch(fetchTodaysMenu(providerId))
-        .unwrap()
-        .catch((error) => {
-          console.error('Error fetching menu:', error);
-        });
-      
-      dispatch(fetchMealCutoffTimes(providerId));
-      
-      // Fetch provider preferences
-      dispatch(fetchProviderPreferences(providerId))
-        .unwrap()
-        .catch((error) => {
-          console.error('Error fetching preferences:', error);
-        });
+    if (isCriticalDataLoaded) {
+      setupSocket();
     }
-  }, [providerId, dispatch]);
+    
+    return () => {
+      // Cleanup if needed
+    };
+  }, [customerId, isCriticalDataLoaded, socketConnected]);
 
-  useEffect(() => {
-    // Load customer-specific data
-    if (customerId && token) {
-      // Load response history
-      dispatch(fetchResponseHistory({ customerId }))
-        .unwrap()
-        .catch((error) => {
-          console.error('Error fetching response history:', error);
-        });
-      
-      // Load bill preview
-      dispatch(fetchBillPreview({ customerId }))
-        .unwrap()
-        .then((previewData) => {
-          console.log('Bill preview loaded:', previewData);
-        })
-        .catch((error) => {
-          console.error('Error fetching bill preview:', error);
-        });
-    }
-  }, [customerId, token, dispatch]);
-
-  const [sortedMenu, setSortedMenu] = useState<any[]>([]);
-
+  // Sort menu when data changes
   useEffect(() => {
     if (todaysMenu && todaysMenu.length > 0) {
-      const sorted = sortCategories([...todaysMenu]);
-      setSortedMenu(sorted);
+      setSortedMenu(sortCategories([...todaysMenu]));
     } else if (menuData?.items && menuData.items.length > 0) {
-      const sorted = sortCategories([...menuData.items]);
-      setSortedMenu(sorted);
+      setSortedMenu(sortCategories([...menuData.items]));
     } else {
       setSortedMenu([]);
     }
@@ -392,6 +419,8 @@ setupAllNotifications();
 
   // Slogan carousel effect
   useEffect(() => {
+    if (!isCriticalDataLoaded) return;
+    
     const interval = setInterval(() => {
       Animated.timing(fadeAnim, {
         toValue: 0,
@@ -410,29 +439,9 @@ setupAllNotifications();
     }, 3000);
 
     return () => clearInterval(interval);
-  }, [fadeAnim]);
+  }, [fadeAnim, isCriticalDataLoaded]);
 
-  // Get pricing information
-  const getPricingInfo = () => {
-    if (!menuData) return null;
-    
-    if (menuData.isSpecialPricing || menuData.pricing?.isSpecialPrice) {
-      return {
-        price: menuData.pricing?.price || 0,
-        originalPrice: menuData.pricing?.originalPrice || menuData.pricing?.price || 0,
-        isSpecial: true,
-      };
-    }
-    
-    return {
-      price: menuData.pricing?.price || 0,
-      isSpecial: false
-    };
-  };
-  
-  const pricingInfo = getPricingInfo();
-
-  const handleMenuPress = () => {
+  const handleMenuPress = useCallback(() => {
     if (!canRespond && !todaysResponse) {
       Alert.alert(
         "Response Time Expired",
@@ -442,65 +451,17 @@ setupAllNotifications();
     } else {
       router.push("/response");
     }
-  };
+  }, [canRespond, todaysResponse, menuMealType, reason, router]);
 
-  const handleBillPress = () => {
-    router.push("/history");
-  }; 
+  const handleBillPress = useCallback(() => {
+    router.push("/billing");
+  }, [router]);
 
-  const handleViewDetailsPress = () => {
+  const handleViewDetailsPress = useCallback(() => {
     router.push("/response");
-  };
+  }, [router]);
 
-  const testbillNotification = useCallback(async () => {
-  if (!customerId) {
-    Alert.alert('Error', 'Customer ID not found');
-    return;
-  }
-
-  try {
-    // Use the simplified version
-    await testBillNotification(customerId);
-    Alert.alert(
-      'Test Bill Notification', 
-      'Bill notification sent! You should receive it shortly.'
-    );
-  } catch (error: any) {
-    console.error('Test bill notification error:', error);
-    Alert.alert('Error', 'Failed to send test notification');
-  }
-}, [customerId]);
-  // ✅ Function to test socket connection
-// Replace the existing testSocketConnection function with:
-const testMenuPushNotification = useCallback(async () => {
-  if (!customerId) {
-    Alert.alert('Error', 'Customer ID not found');
-    return;
-  }
-
-  try {
-    // Use the simplified version
-    await testPushNotification(customerId);
-    Alert.alert(
-      'Test Menu Notification', 
-      'Menu notification sent! You should receive it shortly.'
-    );
-  } catch (error: any) {
-    console.error('Test menu notification error:', error);
-    Alert.alert('Error', 'Failed to send test notification');
-  }
-}, [customerId]);
-
-// Update the debug button:
-<TouchableOpacity 
-  style={styles.debugButton}
-  onPress={testMenuPushNotification}
->
-  <Ionicons name="notifications" size={16} color="#fff" />
-  <Text style={styles.debugButtonText}>Test Push</Text>
-</TouchableOpacity>
-
-  const handleQuickResponse = (response: 'yes' | 'no') => {
+  const handleQuickResponse = useCallback((response: 'yes' | 'no') => {
     if (!canRespond) {
       Alert.alert(
         "Response Time Expired",
@@ -515,12 +476,9 @@ const testMenuPushNotification = useCallback(async () => {
       return;
     }
 
-    // Use menuMealType from the menu
-    const mealType = menuMealType;
-
     Alert.alert(
       `Response: ${response === 'yes' ? 'Yes' : 'No'}`,
-      `You have selected ${response === 'yes' ? 'Yes' : 'No'} for ${mealType}.`,
+      `You have selected ${response === 'yes' ? 'Yes' : 'No'} for ${menuMealType}.`,
       [
         {
           text: "Cancel",
@@ -534,7 +492,7 @@ const testMenuPushNotification = useCallback(async () => {
                 customerId: customerId,
                 menuDate: new Date().toISOString().split('T')[0],
                 status: response,
-                mealType: mealType,
+                mealType: menuMealType,
                 source: 'quick',
               })
             )
@@ -545,7 +503,7 @@ const testMenuPushNotification = useCallback(async () => {
               
               Alert.alert(
                 "Success", 
-                `Your ${mealType} response has been recorded as ${response === 'yes' ? 'Yes' : 'No'}`
+                `Your ${menuMealType} response has been recorded as ${response === 'yes' ? 'Yes' : 'No'}`
               );
             })
             .catch((error) => {
@@ -555,149 +513,17 @@ const testMenuPushNotification = useCallback(async () => {
         }
       ]
     );
-  };
+  }, [canRespond, customerId, menuMealType, reason, dispatch]);
 
-  // Render pricing badge
-  const renderPricingBadge = () => {
-    if (!pricingInfo || pricingInfo.price === 0) return null;
-
-    return (
-      <View style={styles.priceWrapper}>
-        {pricingInfo.isSpecial ? (
-          <View style={styles.specialPricing}>
-            <Text style={styles.priceText}>₹{pricingInfo.price}</Text>
-            <Text style={styles.originalPrice}>₹{pricingInfo.originalPrice}</Text>
-            <View style={styles.discountBadge}>
-              <Text style={styles.discountText}>Special</Text>
-            </View>
-          </View>
-        ) : (
-          <Text style={styles.priceText}>₹{pricingInfo.price}</Text>
-        )}
-      </View>
-    );
-  };
-
-  // Render slogan carousel
-  const renderSloganCarousel = () => {
-    return (
-      <View style={styles.sloganContainer}>
-        <Animated.Text 
-          style={[
-            styles.sloganText,
-            { opacity: fadeAnim }
-          ]}
-        >
-          {SLOGANS[currentSloganIndex]}
-        </Animated.Text>
-      </View>
-    );
-  };
-
-  // Render response confirmation card
-  const renderResponseConfirmation = () => {
-    if (!todaysResponse) return null;
-
-    const isAccepted = todaysResponse === 'yes';
-    
-    return (
-      <View style={[
-        styles.responseConfirmationCard,
-        isAccepted ? styles.acceptedCard : styles.declinedCard
-      ]}>
-        <View style={styles.responseConfirmationHeader}>
-          <View style={styles.responseStatus}>
-            <Ionicons 
-              name={isAccepted ? "checkmark-circle" : "close-circle"} 
-              size={20} 
-              color={isAccepted ? "#10B981" : "#EF4444"} 
-            />
-            <Text style={styles.responseConfirmationTitle}>
-              You {isAccepted ? 'accepted' : 'declined'} {menuMealType}
-            </Text>
-          </View>
-        </View>
-        
-        {!canRespond && (
-          <Text style={styles.responseLockedText}>
-            Response time for {menuMealType} has ended. You can no longer modify your response.
-          </Text>
-        )}
-      </View>
-    );
-  };
-
-  // Render response buttons (only show when no response given yet)
-  const renderResponseButtons = () => {
-    if (todaysResponse) return null;
-
-    return (
-      <View style={styles.responseButtonsContainer}>
-        <TouchableOpacity
-          style={[
-            styles.responseButton,
-            styles.yesButton,
-            (!canRespond || sortedMenu.length === 0) && styles.responseButtonDisabled
-          ]}
-          onPress={() => handleQuickResponse('yes')}
-          disabled={!canRespond || sortedMenu.length === 0}
-        >
-          <Text style={[styles.responseButtonText, styles.yesButtonText]}>Accept</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[
-            styles.responseButton,
-            styles.noButton,
-            (!canRespond || sortedMenu.length === 0) && styles.responseButtonDisabled
-          ]}
-          onPress={() => handleQuickResponse('no')}
-          disabled={!canRespond || sortedMenu.length === 0}
-        >
-          <Text style={[styles.responseButtonText, styles.noButtonText]}>Decline</Text>
-        </TouchableOpacity>
-      </View>
-    );
-  };
-
-  // Render bill summary card with provider preferences
-  const renderBillSummary = () => {
-    // Show loading state
+  const renderBillSummary = useMemo(() => {
+    // Show loading state for bill
     if (billingLoading || preferencesLoading) {
-      return (
-        <DashboardCardLoading 
-          title="Loading bill information..."
-          subtitle="Fetching your billing details"
-        />
-      );
+      return null; // Don't show bill card while loading
     }
 
     // Don't show anything if no bill data
     if (!monthlyBill) {
-      return (
-        <View style={styles.billCard}>
-          <View style={styles.billHeader}>
-            <Text style={styles.billTitle}>Bill Information</Text>
-            {servesOnlyLunch && (
-              <View style={styles.mealTypeBadge}>
-                <Text style={styles.mealTypeBadgeText}>Lunch Only</Text>
-              </View>
-            )}
-            {servesOnlyDinner && (
-              <View style={styles.mealTypeBadge}>
-                <Text style={styles.mealTypeBadgeText}>Dinner Only</Text>
-              </View>
-            )}
-          </View>
-          <View style={styles.noDataContainer}>
-            <Ionicons name="receipt-outline" size={48} color="#D1D5DB" />
-            <Text style={styles.noDataText}>No billing data available</Text>
-            <Text style={styles.noDataSubtext}>
-              Billing information will appear here once you start responding to menus
-            </Text>
-          </View>
-        </View>
-      );
+      return null;
     }
 
     // Extract bill data
@@ -705,14 +531,14 @@ const testMenuPushNotification = useCallback(async () => {
     const billingData = monthlyBill;
 
     // Safely extract values with proper fallbacks
-    const lunchCount = servesLunch ? Number(
+    const lunchCount = mealPreferences.servesLunch ? Number(
       billingData.lunchCount || 
       billingData.mealTypeBreakdown?.lunch || 
       billingData.billing?.breakdown?.lunch?.count || 
       0
     ) : 0;
     
-    const dinnerCount = servesDinner ? Number(
+    const dinnerCount = mealPreferences.servesDinner ? Number(
       billingData.dinnerCount || 
       billingData.mealTypeBreakdown?.dinner || 
       billingData.billing?.breakdown?.dinner?.count || 
@@ -732,13 +558,13 @@ const testMenuPushNotification = useCallback(async () => {
     // Calculate total amount
     let calculatedTotal = 0;
     
-    if (servesOnlyLunch) {
-      calculatedTotal = lunchAmount || (lunchCount * (lunchPrice || billingData.ratePerTiffin || 0));
-    } else if (servesOnlyDinner) {
-      calculatedTotal = dinnerAmount || (dinnerCount * (dinnerPrice || billingData.ratePerTiffin || 0));
-    } else if (servesBoth) {
-      calculatedTotal = (lunchAmount || (lunchCount * (lunchPrice || billingData.ratePerTiffin || 0))) + 
-                       (dinnerAmount || (dinnerCount * (dinnerPrice || billingData.ratePerTiffin || 0)));
+    if (mealPreferences.servesOnlyLunch) {
+      calculatedTotal = lunchAmount || (lunchCount * (mealPreferences.lunchPrice || billingData.ratePerTiffin || 0));
+    } else if (mealPreferences.servesOnlyDinner) {
+      calculatedTotal = dinnerAmount || (dinnerCount * (mealPreferences.dinnerPrice || billingData.ratePerTiffin || 0));
+    } else if (mealPreferences.servesBoth) {
+      calculatedTotal = (lunchAmount || (lunchCount * (mealPreferences.lunchPrice || billingData.ratePerTiffin || 0))) + 
+                       (dinnerAmount || (dinnerCount * (mealPreferences.dinnerPrice || billingData.ratePerTiffin || 0)));
     } else {
       calculatedTotal = Number(
         billingData.totalAmount || 
@@ -756,32 +582,7 @@ const testMenuPushNotification = useCallback(async () => {
     const isFullyPaid = billingData.isFullyPaid || remainingAmount <= 0;
 
     if (!hasData) {
-      return (
-        <View style={styles.billCard}>
-          <View style={styles.billHeader}>
-            <Text style={styles.billTitle}>
-              {isPreview ? 'Bill Preview' : 'Current Bill'}
-            </Text>
-            {servesOnlyLunch && (
-              <View style={styles.mealTypeBadge}>
-                <Text style={styles.mealTypeBadgeText}>Lunch Only</Text>
-              </View>
-            )}
-            {servesOnlyDinner && (
-              <View style={styles.mealTypeBadge}>
-                <Text style={styles.mealTypeBadgeText}>Dinner Only</Text>
-              </View>
-            )}
-          </View>
-          <View style={styles.noDataContainer}>
-            <Ionicons name="fast-food-outline" size={48} color="#D1D5DB" />
-            <Text style={styles.noDataText}>No tiffins this month</Text>
-            <Text style={styles.noDataSubtext}>
-              Your bill will appear here once you start accepting tiffins
-            </Text>
-          </View>
-        </View>
-      );
+      return null; // Don't show empty bill card
     }
 
     return (
@@ -793,50 +594,50 @@ const testMenuPushNotification = useCallback(async () => {
               size={20} 
               color={isFullyPaid ? "#10B981" : "#FF3B30"} 
             />
-            <Text style={styles.billTitle}>
+            <Text weight="bold" style={styles.billTitle}>
               {isPreview ? 'Bill Preview' : 'Current Bill'}
               {isFullyPaid && (
-                <Text style={styles.paidBadge}> • Paid</Text>
+                <Text weight="bold" style={styles.paidBadge}> • Paid</Text>
               )}
             </Text>
           </View>
-          {servesOnlyLunch && (
+          {mealPreferences.servesOnlyLunch && (
             <View style={styles.mealTypeBadge}>
-              <Text style={styles.mealTypeBadgeText}>Lunch Only</Text>
+              <Text weight="bold" style={styles.mealTypeBadgeText}>Lunch Only</Text>
             </View>
           )}
-          {servesOnlyDinner && (
+          {mealPreferences.servesOnlyDinner && (
             <View style={styles.mealTypeBadge}>
-              <Text style={styles.mealTypeBadgeText}>Dinner Only</Text>
+              <Text weight="bold" style={styles.mealTypeBadgeText}>Dinner Only</Text>
             </View>
           )}
         </View>
 
         {/* Meal Counts */}
         <View style={styles.mealCountsRow}>
-          {servesLunch && (
+          {mealPreferences.servesLunch && (
             <View style={styles.mealCountItem}>
               <View style={styles.mealCountContent}>
                 <View style={[styles.mealIcon, styles.lunchIcon]}>
                   <Ionicons name="sunny-outline" size={20} color="#F59E0B" />
                 </View>
                 <View style={styles.mealCountText}>
-                  <Text style={styles.mealCountNumber}>{lunchCount}</Text>
-                  <Text style={styles.mealCountLabel}>Lunch</Text>
+                  <Text weight="bold" style={styles.mealCountNumber}>{lunchCount}</Text>
+                  <Text weight="bold" style={styles.mealCountLabel}>Lunch</Text>
                 </View>
               </View>
             </View>
           )}
 
-          {servesDinner && (
+          {mealPreferences.servesDinner && (
             <View style={styles.mealCountItem}>
               <View style={styles.mealCountContent}>
                 <View style={[styles.mealIcon, styles.dinnerIcon]}>
                   <Ionicons name="moon-outline" size={20} color="#8B5CF6" />
                 </View>
                 <View style={styles.mealCountText}>
-                  <Text style={styles.mealCountNumber}>{dinnerCount}</Text>
-                  <Text style={styles.mealCountLabel}>Dinner</Text>
+                  <Text weight="bold" style={styles.mealCountNumber}>{dinnerCount}</Text>
+                  <Text weight="bold" style={styles.mealCountLabel}>Dinner</Text>
                 </View>
               </View>
             </View>
@@ -848,8 +649,8 @@ const testMenuPushNotification = useCallback(async () => {
                 <Ionicons name="fast-food-outline" size={20} color="#FF3B30" />
               </View>
               <View style={styles.mealCountText}>
-                <Text style={styles.mealCountNumber}>{totalTiffins}</Text>
-                <Text style={styles.mealCountLabel}>Total</Text>
+                <Text weight="bold" style={styles.mealCountNumber}>{totalTiffins}</Text>
+                  <Text weight="bold" style={styles.mealCountLabel}>Total</Text>
               </View>
             </View>
           </View>
@@ -858,13 +659,13 @@ const testMenuPushNotification = useCallback(async () => {
         {/* Amount Breakdown */}
         {(lunchAmount > 0 || dinnerAmount > 0) && (
           <View style={styles.breakdownSection}>
-            {servesLunch && lunchAmount > 0 && (
+            {mealPreferences.servesLunch && lunchAmount > 0 && (
               <View style={styles.breakdownRow}>
-                <Text style={styles.breakdownLabel}>Lunch Amount:</Text>
-                <Text style={styles.breakdownAmount}>₹{lunchAmount}</Text>
+                <Text weight="bold" style={styles.breakdownLabel}>Lunch Amount:</Text>
+                <Text weight="bold" style={styles.breakdownAmount}>₹{lunchAmount}</Text>
               </View>
             )}
-            {servesDinner && dinnerAmount > 0 && (
+            {mealPreferences.servesDinner && dinnerAmount > 0 && (
               <View style={styles.breakdownRow}>
                 <Text style={styles.breakdownLabel}>Dinner Amount:</Text>
                 <Text style={styles.breakdownAmount}>₹{dinnerAmount}</Text>
@@ -872,8 +673,8 @@ const testMenuPushNotification = useCallback(async () => {
             )}
             {(specialLunchAmount > 0 || specialDinnerAmount > 0) && (
               <View style={styles.breakdownRow}>
-                <Text style={styles.breakdownLabel}>Special Meals:</Text>
-                <Text style={styles.breakdownAmount}>
+                <Text weight="bold" style={styles.breakdownLabel}>Special Meals:</Text>
+                <Text weight="bold" style={styles.breakdownAmount}>
                   ₹{specialLunchAmount + specialDinnerAmount}
                 </Text>
               </View>
@@ -888,22 +689,22 @@ const testMenuPushNotification = useCallback(async () => {
         ]}>
           <View style={styles.estimatedAmountContainer}>
             <View style={styles.amountTextContainer}>
-              <Text style={styles.estimatedTitle}>
+              <Text weight="bold" style={styles.estimatedTitle}>
                 {isPreview ? 'Estimated Amount' : 'Current Amount'}
               </Text>
-              {(servesOnlyLunch || servesOnlyDinner) && (
-                <Text style={styles.pricingNote}>
-                  Based on {servesOnlyLunch ? 'lunch' : 'dinner'} rate
+              {(mealPreferences.servesOnlyLunch || mealPreferences.servesOnlyDinner) && (
+                <Text weight="bold" style={styles.pricingNote}>
+                  Based on {mealPreferences.servesOnlyLunch ? 'lunch' : 'dinner'} rate
                 </Text>
               )}
               {(specialLunchCount > 0 || specialDinnerCount > 0) && (
-                <Text style={styles.specialPricingNote}>
+                <Text weight="bold" style={styles.specialPricingNote}>
                   Includes special priced meals
                 </Text>
               )}
             </View>
             <View style={styles.amountValueContainer}>
-              <Text style={[
+              <Text weight="bold" style={[
                 styles.estimatedAmount,
                 isFullyPaid && styles.paidAmount
               ]}>
@@ -911,8 +712,8 @@ const testMenuPushNotification = useCallback(async () => {
               </Text>
               {!isFullyPaid && paidAmount > 0 && (
                 <View style={styles.paymentStatus}>
-                  <Text style={styles.paidText}>Paid: ₹{paidAmount}</Text>
-                  <Text style={styles.remainingText}>Due: ₹{remainingAmount}</Text>
+                  <Text weight="bold" style={styles.paidText}>Paid: ₹{paidAmount}</Text>
+                  <Text weight="bold" style={styles.remainingText}>Due: ₹{remainingAmount}</Text>
                 </View>
               )}
             </View>
@@ -920,103 +721,110 @@ const testMenuPushNotification = useCallback(async () => {
         </View>
       </TouchableOpacity>
     );
-  };
+  }, [billingLoading, preferencesLoading, monthlyBill, mealPreferences, handleBillPress]);
 
-  // Render Quick Stats with loading state
-  const renderQuickStats = () => {
-    if (responseLoading) {
-      return <DashboardStatsSkeleton />;
-    }
+  // Render pricing badge
+  const renderPricingBadge = useMemo(() => {
+    if (!pricingInfo || pricingInfo.price === 0) return null;
 
     return (
-      <View style={styles.quickStatsRow}>
-        <View style={styles.quickStat}>
-          <View style={styles.statContent}>
-            <View style={styles.textContent}>
-              <Text style={styles.quickStatNumber}>{monthlyStats.totalDays || 0}</Text>
-              <Text style={styles.quickStatLabel}>Days</Text>
-            </View>
-            <View style={styles.imageContent}>
-              <Image
-                source={require('../assets/images/calendar.webp')}
-                contentFit="contain"
-                style={styles.sideImage}
-              />
+      <View style={styles.priceWrapper}>
+        {pricingInfo.isSpecial ? (
+          <View style={styles.specialPricing}>
+            <Text style={styles.priceText}>₹{pricingInfo.price}</Text>
+            {/* <Text style={styles.originalPrice}>₹{pricingInfo.originalPrice}</Text> */}
+            <View style={styles.discountBadge}>
+              <Text weight="bold" style={styles.discountText}>Special</Text>
             </View>
           </View>
-        </View>
-
-        <View style={styles.quickStat}>
-          <View style={styles.statContent}>
-            <View style={styles.textContent}>
-              <Text style={styles.quickStatNumber}>{monthlyStats.yesCount || 0}</Text>
-              <Text style={styles.quickStatLabel}>Accept</Text>
-            </View>
-            <View style={styles.imageContent}>
-              <Image
-                source={require('../assets/images/accept2.webp')}
-                style={styles.sideImage}
-                contentFit="contain"
-              />
-            </View>
-          </View>
-        </View>
-
-        <View style={styles.quickStat}>
-          <View style={styles.statContent}>
-            <View style={styles.textContent}>
-              <Text style={styles.quickStatNumber}>{monthlyStats.noCount || 0}</Text>
-              <Text style={styles.quickStatLabel}>Declined</Text>
-            </View>
-            <View style={styles.imageContent}>
-              <Image
-                source={require('../assets/images/cancel.webp')}
-                style={styles.sideImage}
-                contentFit="contain"
-              />
-            </View>
-          </View>
-        </View>
-
-        <View style={styles.quickStat}>
-          <View style={styles.statContent}>
-            <View style={styles.textContent}>
-              <Text style={styles.quickStatNumber}>
-                {monthlyStats.totalDays - (monthlyStats.yesCount + monthlyStats.noCount) || 0}
-              </Text>
-              <Text style={styles.quickStatLabel}>Pending</Text>
-            </View>
-            <View style={styles.imageContent}>
-              <Image
-                source={require('../assets/images/pending4.webp')}
-                style={styles.sideImage}
-                contentFit="contain"
-              />
-            </View>
-          </View>
-        </View>
+        ) : (
+          <Text weight="bold" style={styles.priceText}>₹{pricingInfo.price}</Text>
+        )}
       </View>
     );
-  };
+  }, [pricingInfo]);
 
-  if (loading) {
+  // Render response confirmation card
+  const renderResponseConfirmation = useMemo(() => {
+    if (!todaysResponse) return null;
+
+    const isAccepted = todaysResponse === 'yes';
+    
     return (
-      <DashboardLoading 
-        title="Loading your menu..."
-        showHeader={true}
-      />
+      <View style={[
+        styles.responseConfirmationCard,
+        isAccepted ? styles.acceptedCard : styles.declinedCard
+      ]}>
+        <View style={styles.responseConfirmationHeader}>
+          <View style={styles.responseStatus}>
+            <Ionicons 
+              name={isAccepted ? "checkmark-circle" : "close-circle"} 
+              size={20} 
+              color={isAccepted ? "#10B981" : "#EF4444"} 
+            />
+            <Text weight="bold" style={styles.responseConfirmationTitle}>
+              You {isAccepted ? 'accepted' : 'declined'} {menuMealType}
+            </Text>
+          </View>
+        </View>
+        
+        {!canRespond && (
+          <Text weight="bold" style={styles.responseLockedText}>
+            Response time for {menuMealType} has ended. You can no longer modify your response.
+          </Text>
+        )}
+      </View>
     );
+  }, [todaysResponse, menuMealType, canRespond]);
+
+  // Render response buttons
+  const renderResponseButtons = useMemo(() => {
+    if (todaysResponse) return null;
+
+    return (
+      <View style={styles.responseButtonsContainer}>
+        <TouchableOpacity
+          style={[
+            styles.responseButton,
+            styles.yesButton,
+            (!canRespond || sortedMenu.length === 0) && styles.responseButtonDisabled
+          ]}
+          onPress={() => handleQuickResponse('yes')}
+          disabled={!canRespond || sortedMenu.length === 0}
+        >
+          <Text weight="bold" style={[styles.responseButtonText, styles.yesButtonText]}>Accept</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[
+            styles.responseButton,
+            styles.noButton,
+            (!canRespond || sortedMenu.length === 0) && styles.responseButtonDisabled
+          ]}
+          onPress={() => handleQuickResponse('no')}
+          disabled={!canRespond || sortedMenu.length === 0}
+        >
+          <Text weight="bold" style={[styles.responseButtonText, styles.noButtonText]}>Decline</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }, [todaysResponse, canRespond, sortedMenu.length, handleQuickResponse]);
+
+  // Show full loading screen only during initial splash
+  if (showSplash || !isReady) {
+    return <DashboardLoading title="Loading your dashboard..." showHeader={true} />;
   }
-  
-  if (error) {
+
+  // Show error state if critical data fails
+  if (error && !menuLoading) {
     return (
       <View style={styles.errorContainer}>
-        <Text style={styles.errorText}>⚠️ {error}</Text>
+        <Text weight="bold" style={styles.errorText}>⚠️ {error}</Text>
         <TouchableOpacity 
           style={styles.retryButton}
           onPress={() => providerId && dispatch(fetchTodaysMenu(providerId))}
         >
-          <Text style={styles.retryText}>Retry</Text>
+          <Text weight="bold" style={styles.retryText}>Retry</Text>
         </TouchableOpacity>
       </View>
     );
@@ -1024,193 +832,180 @@ const testMenuPushNotification = useCallback(async () => {
 
   return (
     <View style={styles.container}>
-      <StatusBar
+      {/* <StatusBar
         translucent
         backgroundColor="transparent"
         barStyle="light-content"
-      />
-
-      {/* ✅ Debug Button for Testing (Remove in production) */}
-     {/* <TouchableOpacity 
-      style={styles.debugButton}
-      onPress={testMenuPushNotification} // Use the testPushNotification function
-    >
-      <Ionicons name="notifications" size={16} color="#fff" />
-      <Text style={styles.debugButtonText}>Test Menu Push</Text>
-    </TouchableOpacity> */}
-
-    {/* ✅ Debug Button for Testing Bill Push (Remove in production) */}
-    {/* <TouchableOpacity 
-      style={[styles.debugButton, { 
-        backgroundColor: '#10B981', 
-        bottom: 170,
-        flexDirection: 'row',
-        alignItems: 'center',
-        paddingHorizontal: 12,
-        paddingVertical: 8,
-        borderRadius: 20,
-        zIndex: 100,
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.25,
-        shadowRadius: 3.84,
-        elevation: 5,
-      }]}
-      onPress={testbillNotification} // Use the testBillNotification function
-    >
-      <Ionicons name="receipt" size={16} color="#fff" />
-      <Text style={styles.debugButtonText}>Test Bill Push</Text>
-    </TouchableOpacity> */}
+      /> */}
 
       <ScrollView
         style={styles.scrollContent}
         contentContainerStyle={styles.scrollContentContainer}
         showsVerticalScrollIndicator={false}
+        removeClippedSubviews={true}
+        initialNumToRender={3}
+        maxToRenderPerBatch={5}
+        windowSize={5}
       >
-        {/* Welcome Header */}
-        <View style={styles.welcomeCard}>
-          <View style={styles.welcomeHeader}>
-            <View style={styles.welcomeTextContainer}>
-              <Text style={styles.welcomeSubtitle}>
-                {new Date().toLocaleDateString("en-US", {
-                  weekday: "long",
-                  month: "long",
-                  day: "numeric",
-                })}
-              </Text>
-            </View>
-            <View style={styles.lottieContainer}>
-              <LottieView
-                source={{ uri: 'https://lottie.host/f76fd8b0-0850-46c4-99a0-10d3d0bafb91/fxsjhY4EWO.lottie' }}
-                autoPlay
-                loop
-                style={styles.lottieAnimation}
-              />
-            </View>
+        {/* Welcome Header - Always visible */}
+      <View style={styles.welcomeCard}>
+        <View style={styles.welcomeHeader}>
+          <View style={styles.welcomeTextContainer}>
+            <Text weight="bold" style={styles.welcomeSubtitle}>
+              {new Date().toLocaleDateString("en-US", {
+                weekday: "long",
+                month: "long",
+                day: "numeric",
+              })}
+            </Text>
+            {/* Add greeting text if needed */}
+            <Text weight="bold" style={styles.welcomeGreeting}>
+              Welcome back!
+            </Text>
           </View>
-          {renderSloganCarousel()}
+          <View style={styles.lottieContainer}>
+            <LottieView
+              source={require('../assets/gif/Cooking.json')}
+              autoPlay
+              loop
+              style={styles.lottieAnimation}
+              hardwareAccelerationEnabled
+            />
+          </View>
         </View>
+      </View>
+        {/* Quick Stats Row - Show skeleton while loading */}
+        {responseLoading ? (
+          <DashboardStatsSkeleton />
+        ) : (
+          <View style={styles.quickStatsRow}>
+            <QuickStatItem 
+              number={monthlyStats.totalDays || 0} 
+              label="Days" 
+              imageSource={require('../assets/images/calendar.webp')} 
+            />
+            <QuickStatItem 
+              number={monthlyStats.yesCount || 0} 
+              label="Accept" 
+              imageSource={require('../assets/images/accept2.webp')} 
+            />
+            <QuickStatItem 
+              number={monthlyStats.noCount || 0} 
+              label="Declined" 
+              imageSource={require('../assets/images/cancel.webp')} 
+            />
+            <QuickStatItem 
+              number={monthlyStats.totalDays - (monthlyStats.yesCount + monthlyStats.noCount) || 0} 
+              label="Pending" 
+              imageSource={require('../assets/images/pending4.webp')} 
+            />
+          </View>
+        )}
 
-        {/* Quick Stats Row */}
-        {renderQuickStats()}
-
-        {/* Menu Card */}
-        <TouchableOpacity 
-          style={styles.mainCard}
-          onPress={handleMenuPress}
-          activeOpacity={0.9}
-        >
-          <View style={styles.cardHeader}>
-            <View style={styles.headerLeft}>
-              <Ionicons name="restaurant" size={24} color="#FF3B30" />
-              <View style={styles.headerCenter}>
-                <Text weight="semiBold" style={styles.headerTitle}>
-                  {menuData?.menuName || "Today's Menu"}
-                </Text>
-                {/* Show meal type badge */}
-                {menuMealType && (
-                  <View style={[
-                    styles.mealTypeBadgeSmall,
-                    menuMealType === 'lunch' ? styles.lunchBadge : styles.dinnerBadge
-                  ]}>
-                    <Ionicons 
-                      name={menuMealType === 'lunch' ? "sunny-outline" : "moon-outline"} 
-                      size={12} 
-                      color="#fff" 
-                    />
-                    <Text style={styles.mealTypeBadgeTextSmall}>
-                      {menuMealType.charAt(0).toUpperCase() + menuMealType.slice(1)}
+        {/* Menu Card - Show skeleton while loading */}
+        <View style={styles.menuCardWrapper}>
+          {menuLoading ? (
+            <MenuCardSkeleton />
+          ) : (
+            <TouchableOpacity 
+              style={styles.mainCard}
+              onPress={handleMenuPress}
+              activeOpacity={0.9}
+            >
+              {/* Card Header */}
+              <View style={styles.cardHeader}>
+                <View style={styles.headerLeft}>
+                  <Ionicons name="restaurant" size={24} color="#FF3B30" />
+                  <View style={styles.headerCenter}>
+                    <Text weight="extraBold" style={styles.headerTitle}>
+                      {menuData?.menuName || "Today's Menu"}
                     </Text>
+                    {menuMealType && (
+                      <View style={[
+                        styles.mealTypeBadgeSmall,
+                        menuMealType === 'lunch' ? styles.lunchBadge : styles.dinnerBadge
+                      ]}>
+                        <Ionicons 
+                          name={menuMealType === 'lunch' ? "sunny-outline" : "moon-outline"} 
+                          size={12} 
+                          color="#fff" 
+                        />
+                        <Text weight="bold" style={styles.mealTypeBadgeTextSmall}>
+                          {menuMealType.charAt(0).toUpperCase() + menuMealType.slice(1)}
+                        </Text>
+                      </View>
+                    )}
                   </View>
-                )}
+                </View>
+                
+                {/* Price badge */}
+                {renderPricingBadge}
               </View>
-            </View>
-            <View style={styles.headerRight}>
-              {renderPricingBadge()}
-              {/* Show countdown timer if active */}
-              {isActive && canRespond && (
-                <View style={styles.timerBadge}>
+              
+              {/* Timer Badge */}
+              {sortedMenu.length > 0 && isActive && canRespond && (
+                <View style={styles.timerOverlayBadge}>
                   <Ionicons name="time-outline" size={14} color="#fff" />
-                  <Text style={styles.timerText}>{formattedTime}</Text>
+                  <Text weight="bold" style={styles.timerText}>{formattedTime}</Text>
                 </View>
               )}
-            </View>
-          </View>
-          
-          {sortedMenu.length === 0 ? (
-            <View style={styles.emptyMenu}>
-              <Ionicons name="fast-food-outline" size={48} color="#D1D5DB" />
-              <Text style={styles.emptyMenuTitle}>No Menu Available</Text>
-              <Text style={styles.emptyMenuText}>
-                Today's {menuMealType} menu hasn't been sent yet. Please check back later.
-              </Text>
-            </View>
-          ) : (
-            <>
-              {/* Compact Menu Preview with Fade Effect */}
-              <View style={styles.compactMenu}>
-                {sortedMenu.slice(0, 4).map((category, index) => (
-                  <View 
-                    key={category.categoryId || index} 
-                    style={[
-                      styles.compactCategory,
-                      index >= 3 && styles.blurredCategory
-                    ]}
-                  >
-                    <View style={styles.categoryHeader}>
-                      <CategoryIcon 
-                        categoryName={category.categoryName} 
-                        size={16} 
-                        color={index >= 3 ? "#D1D5DB" : "#6B7280"} 
+              
+              {/* Menu Content */}
+              {sortedMenu.length === 0 ? (
+                <View style={styles.emptyMenu}>
+                  <Ionicons name="fast-food-outline" size={48} color="#D1D5DB" />
+                  <Text weight="bold" style={styles.emptyMenuTitle}>No Menu Available</Text>
+                  <Text weight="bold" style={styles.emptyMenuText}>
+                    Today's {menuMealType} menu hasn't been sent yet. Please check back later.
+                  </Text>
+                </View>
+              ) : (
+                <>
+                  <View style={styles.compactMenu}>
+                    {sortedMenu.slice(0, 4).map((category, index) => (
+                      <MenuItem 
+                        key={`${category.categoryId || category.categoryName}-${index}`} 
+                        category={category} 
+                        index={index} 
                       />
-                      <Text style={[
-                        styles.compactCategoryName,
-                        index >= 3 && styles.blurredText
-                      ]}>
-                        {category.categoryName ? capitalizeFirst(category.categoryName) : 'Category'}
-                      </Text>
-                    </View>
-                    <Text style={[
-                      styles.compactDishes,
-                      index >= 3 && styles.blurredText
-                    ]}>
-                      {category.dishes?.slice(0, 2).map(dish => capitalizeFirst(dish.dishName)).join(', ')}
-                      {category.dishes?.length > 2 && ` +${category.dishes.length - 2} more`}
-                    </Text>
+                    ))}
+                    
+                    {sortedMenu.length > 3 && (
+                      <TouchableOpacity 
+                        style={styles.viewDetailsButton}
+                        onPress={handleViewDetailsPress}
+                      >
+                        <Text weight="bold" style={styles.viewDetailsText}>View Details</Text>
+                        <Ionicons name="chevron-forward" size={16} color="#FF3B30" />
+                      </TouchableOpacity>
+                    )}
                   </View>
-                ))}
-                
-                {/* View Details Button */}
-                {sortedMenu.length > 3 && (
-                  <TouchableOpacity 
-                    style={styles.viewDetailsButton}
-                    onPress={handleViewDetailsPress}
-                  >
-                    <Text style={styles.viewDetailsText}>View Details</Text>
-                    <Ionicons name="chevron-forward" size={16} color="#FF3B30" />
-                  </TouchableOpacity>
-                )}
-              </View>
 
-              {/* Show response confirmation if response given, otherwise show buttons */}
-              {renderResponseConfirmation()}
-              {renderResponseButtons()}
-            </>
-          )}
+                  {renderResponseConfirmation}
+                  {renderResponseButtons}
+                </>
+              )}
 
-          {/* Note Section */}
-          {menuData?.note && (
-            <View style={styles.noteSection}>
-              <Ionicons name="information-circle" size={16} color="#6B7280" />
-              <Text style={styles.noteText}>{menuData.note}</Text>
-            </View>
+              {menuData?.note && (
+                <View style={styles.noteSection}>
+                  <Ionicons name="information-circle" size={16} color="#6B7280" />
+                  <Text weight="bold" style={styles.noteText}>{menuData.note}</Text>
+                </View>
+              )}
+            </TouchableOpacity>
           )}
-        </TouchableOpacity>
+        </View>
        
-        {renderBillSummary()}
+        {/* Bill Summary - Show skeleton while loading */}
+        {billingLoading || preferencesLoading ? (
+          <BillCardSkeleton />
+        ) : (
+          renderBillSummary
+        )}
 
         <View style={styles.bottomPadding} />
       </ScrollView>
+     
     </View>
   );
 };
@@ -1219,6 +1014,20 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#F3F4F6',
+  },
+  // Add skeleton styles
+  skeletonLine: {
+    backgroundColor: '#E5E7EB',
+    borderRadius: 4,
+  },
+  skeletonBox: {
+    backgroundColor: '#E5E7EB',
+    borderRadius: 8,
+  },
+  welcomeTitle: {
+    fontSize: 24,
+    color: '#111827',
+    marginTop: 4,
   },
   loadingContainer: {
     flex: 1,
@@ -1262,71 +1071,16 @@ const styles = StyleSheet.create({
   },
   scrollContentContainer: {
     padding: 16,
-    paddingTop: 16,
+    paddingTop:180,
     paddingBottom: 100,
   },
-
-  // Socket Debug Elements
-  debugButton: {
-    position: 'absolute',
-    bottom: 120,
-    right: 16,
-    backgroundColor: '#3B82F6',
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 20,
-    zIndex: 100,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.25,
-    shadowRadius: 3.84,
-    elevation: 5,
-  },
-  
-  debugButtonText: {
-    color: '#fff',
-    fontSize: 12,
-    fontWeight: '600',
-    marginLeft: 4,
-  },
-
-  socketIndicator: {
-    position: 'absolute',
-    top: 50,
-    right: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 12,
-    zIndex: 100,
-  },
-
-  socketConnected: {
-    backgroundColor: '#10B981',
-  },
-
-  socketDisconnected: {
-    backgroundColor: '#EF4444',
-  },
-
-  socketIndicatorText: {
-    color: '#fff',
-    fontSize: 10,
-    fontWeight: '600',
-    marginLeft: 4,
-  },
-
-  // Welcome Card
   welcomeCard: {
     backgroundColor: '#fff',
     borderRadius: 16,
     paddingRight: 10,
     paddingLeft: 10,
     marginBottom: 12,
-    marginTop: 20,
+    marginTop: 0,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.05,
@@ -1337,6 +1091,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    paddingVertical:10,
   },
   lottieContainer: {
     width: 180,
@@ -1355,20 +1110,8 @@ const styles = StyleSheet.create({
   welcomeSubtitle: {
     fontSize: 14,
     color: '#6B7280',
-    marginBottom: 1,
+    marginBottom: 4,
   },
-  sloganContainer: {
-    marginTop: 8,
-  },
-  sloganText: {
-    fontSize: 15,
-    color: '#FF3B30',
-    fontWeight: '600',
-    fontStyle: 'italic',
-    marginBottom: 8,
-  },
-
-  // Quick Stats
   quickStatsRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -1412,7 +1155,7 @@ const styles = StyleSheet.create({
   },
   quickStatLabel: {
     fontSize: 15,
-    color: '#6B7280',
+    color: '#666',
     fontWeight: '500',
   },
   sideImage: {
@@ -1422,8 +1165,6 @@ const styles = StyleSheet.create({
     height: 110,
     opacity: 0.8,
   },
-
-  // Bill Summary Card
   billCard: {
     backgroundColor: '#fff',
     borderRadius: 16,
@@ -1499,7 +1240,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
   },
-  
   breakdownSection: {
     backgroundColor: '#F8FAFC',
     borderRadius: 8,
@@ -1528,8 +1268,6 @@ const styles = StyleSheet.create({
     marginTop: 2,
     fontStyle: 'italic',
   },
-
-  // New styles for bill summary
   noDataContainer: {
     padding: 32,
     alignItems: 'center',
@@ -1586,8 +1324,6 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     marginTop: 2,
   },
-
-  // Meal Counts Row Styles
   mealCountsRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -1635,8 +1371,6 @@ const styles = StyleSheet.create({
     color: '#6B7280',
     fontWeight: '500',
   },
-
-  // Estimated Section Styles
   estimatedSection: {
     backgroundColor: '#FFF7ED',
     borderRadius: 12,
@@ -1658,15 +1392,12 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     color: '#EA580C',
   },
-
   billLoadingText: {
     fontSize: 14,
     color: '#6B7280',
     textAlign: 'center',
     paddingVertical: 20,
   },
-
-  // Response Confirmation Card Styles
   responseConfirmationCard: {
     margin: 16,
     marginTop: 5,
@@ -1692,14 +1423,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     flex: 1,
-    marginLeft:23,
+    marginLeft: 23,
   },
   responseConfirmationTitle: {
     fontSize: 16,
     fontWeight: '600',
     color: '#111827',
-    marginLeft:8,
-    alignContent:'center',
+    marginLeft: 8,
+    alignContent: 'center',
     justifyContent: 'center',
   },
   responseLockedText: {
@@ -1707,76 +1438,86 @@ const styles = StyleSheet.create({
     color: '#EF4444',
     fontStyle: 'italic',
   },
-
-  // Main Card
+  menuCardWrapper: {
+    position: 'relative',
+    marginBottom: 20, 
+    marginTop:10,
+  },
   mainCard: {
     backgroundColor: '#fff',
     borderRadius: 16,
     padding: 0,
-    marginBottom: 15,
+    marginBottom: 0,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.05,
     shadowRadius: 8,
     elevation: 2,
-    overflow: 'hidden',
+    overflow: 'visible',
   },
- 
   cardHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     padding: 20,
+    paddingTop: 24,
     borderBottomWidth: 1,
     borderBottomColor: '#F3F4F6',
   },
-
+  timerOverlayBadge: {
+    position: 'absolute',
+    top: -12,
+    right: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#10B981',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 16,
+    zIndex: 10,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 3,
+    gap: 4,
+  },
   headerLeft: {
     flexDirection: 'row',
     alignItems: 'center',
     flex: 1,
   },
-
   headerCenter: {
     marginLeft: 10,
   },
-
   headerTitle: {
     fontSize: 18,
     fontWeight: '600',
     color: '#111827',
   },
-
   headerRight: {
     flexDirection: 'row',
     alignItems: 'center',
   },
-
-  /* PRICE */
   priceWrapper: {
     flexDirection: 'row',
     alignItems: 'center',
   },
-
   priceText: {
     fontSize: 18,
     fontWeight: '600',
     color: '#111827',
   },
-
-  /* Special pricing */
   specialPricing: {
     flexDirection: 'row',
     alignItems: 'center',
   },
-
   originalPrice: {
     fontSize: 14,
     color: '#999',
     marginLeft: 6,
     textDecorationLine: 'line-through',
   },
-
   discountBadge: {
     backgroundColor: '#FF3B30',
     borderRadius: 4,
@@ -1784,14 +1525,11 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
     marginLeft: 6,
   },
-
   discountText: {
     color: 'white',
     fontSize: 10,
     fontWeight: '600',
   },
-
-  // Empty Menu
   emptyMenu: {
     padding: 40,
     alignItems: 'center',
@@ -1810,8 +1548,6 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     lineHeight: 20,
   },
-
-  // Compact Menu with Blur Effect
   compactMenu: {
     padding: 20,
     paddingBottom: 0,
@@ -1842,8 +1578,6 @@ const styles = StyleSheet.create({
   blurredText: {
     color: '#D1D5DB',
   },
-  
-  // View Details Button
   viewDetailsButton: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1858,8 +1592,6 @@ const styles = StyleSheet.create({
     color: '#FF3B30',
     fontWeight: '600',
   },
-
-  // Response Buttons with Better Colors
   responseButtonsContainer: {
     flexDirection: 'row',
     padding: 20,
@@ -1901,8 +1633,6 @@ const styles = StyleSheet.create({
   noButtonText: {
     color: '#ee0c0cff',
   },
-
-  // Note Section
   noteSection: {
     flexDirection: 'row',
     alignItems: 'flex-start',
@@ -1919,7 +1649,6 @@ const styles = StyleSheet.create({
     color: '#6B7280',
     lineHeight: 18,
   },
-
   bottomPadding: {
     height: 20,
   },

@@ -3,20 +3,29 @@ import { useEffect, useState } from 'react';
 import { Provider } from 'react-redux';
 import { PersistGate } from 'redux-persist/integration/react';
 import { store, persistor } from './store/store';
-import { Stack, usePathname, useRouter } from 'expo-router';
+import { Stack, usePathname } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { View, StyleSheet, ActivityIndicator } from 'react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { View, StyleSheet, ActivityIndicator, Alert } from 'react-native';
 import { useFonts } from "expo-font";
 import * as SplashScreen from 'expo-splash-screen';
 import { useSelector } from 'react-redux';
 import { RootState } from './store/store';
 
+// Notification imports
+import * as Notifications from 'expo-notifications';
+import * as Device from 'expo-device';
+import Constants from 'expo-constants';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
 // Custom UI Components
 import Header from '../components/header';
 import BottomNavBar from '../components/navbar';
 import DashboardHeader from '../components/dahsboardheader';
+import { ProfileHeader } from '../components/profileheader';
+import AuthChecker from '../components/authcheck';
 
+// Font imports
 import {
   NunitoSans_200ExtraLight,
   NunitoSans_300Light,
@@ -27,44 +36,23 @@ import {
   NunitoSans_900Black,
 } from '@expo-google-fonts/nunito-sans';
 
+// Configure notifications
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({
+    shouldShowAlert: true,
+    shouldPlaySound: true,
+    shouldSetBadge: true,
+  }),
+});
+
 // Keep splash screen visible while we fetch resources
 SplashScreen.preventAutoHideAsync();
 
 function LayoutContent() {
   const pathname = usePathname();
-  const insets = useSafeAreaInsets();
-  const router = useRouter();
   const currentCustomer = useSelector((state: RootState) => state.customer.currentCustomer);
-  
-  const [isAppReady, setIsAppReady] = useState(false);
-  const [isCheckingAuth, setIsCheckingAuth] = useState(true);
 
-  // Check auth state on mount
-  useEffect(() => {
-    const checkAuth = async () => {
-      // Wait a moment for redux-persist to rehydrate
-      await new Promise(resolve => setTimeout(resolve, 100));
-      
-      setIsCheckingAuth(false);
-      
-      // If user is logged in and on auth screens, redirect to dashboard
-      if (currentCustomer) {
-        if (pathname === '/login' || pathname === '/welcome' || pathname === '/') {
-          router.replace('/dashboard');
-        }
-      } else {
-        // If user is not logged in and on protected screens, redirect to login
-        const protectedRoutes = ['/dashboard', '/response', '/billing', '/history'];
-        if (protectedRoutes.some(route => pathname.startsWith(route))) {
-          router.replace('/login');
-        }
-      }
-    };
-
-    checkAuth();
-  }, [currentCustomer, pathname]);
-
-  // ✅ Route config with header + navbar visibility
+  // ✅ Route config
   const routeConfig: Record<
     string,
     { 
@@ -72,8 +60,7 @@ function LayoutContent() {
       subtitle?: string; 
       showHeader?: boolean; 
       showNavbar?: boolean; 
-      headerType?: 'default' | 'dashboard' | 'none'; 
-      requiresAuth?: boolean;
+      headerType?: 'default' | 'dashboard' | 'profile' | 'none'; 
     }
   > = {
     // Auth screens - no header/navbar
@@ -81,56 +68,49 @@ function LayoutContent() {
       title: '', 
       showHeader: false, 
       showNavbar: false, 
-      headerType: 'none',
-      requiresAuth: false 
+      headerType: 'none'
     },
     '/login': { 
       title: '', 
       showHeader: false, 
       showNavbar: false, 
-      headerType: 'none',
-      requiresAuth: false 
+      headerType: 'none'
     },
     
-    // Main app screens with header and navbar - require auth
+    // Main app screens with header and navbar
     '/dashboard': { 
       title: 'Dashboard', 
       subtitle: 'Overview', 
       showHeader: true, 
       showNavbar: true, 
-      headerType: 'dashboard',
-      requiresAuth: true 
+      headerType: 'dashboard'
     },
     '/response': { 
       title: 'Responses', 
       subtitle: 'Latest updates', 
       showHeader: true, 
       showNavbar: true, 
-      headerType: 'default',
-      requiresAuth: true 
+      headerType: 'default'
     },
     '/billing': { 
       title: 'Billing', 
       subtitle: 'Payment information', 
       showHeader: true, 
       showNavbar: true, 
-      headerType: 'default',
-      requiresAuth: true 
+      headerType: 'default'
     },
     '/history': { 
       title: 'History', 
       subtitle: 'Past activities', 
       showHeader: true, 
       showNavbar: true, 
-      headerType: 'default',
-      requiresAuth: true 
+      headerType: 'default'
     },
-    '/(tabs)': { 
-      title: '', 
-      showHeader: false, 
-      showNavbar: true, 
-      headerType: 'none',
-      requiresAuth: true 
+    '/profile': { 
+      title: 'Profile', 
+      showHeader: true,
+      showNavbar: false, 
+      headerType: 'profile'
     },
   };
 
@@ -146,18 +126,8 @@ function LayoutContent() {
         subtitle: '', 
         showHeader: false, 
         showNavbar: false, 
-        headerType: 'none' as const,
-        requiresAuth: true 
+        headerType: 'none' as const
       };
-
-  // Don't render UI while checking auth for protected routes
-  if (isCheckingAuth && headerData.requiresAuth && !currentCustomer) {
-    return (
-      <View style={[styles.container, { justifyContent: 'center', alignItems: 'center' }]}>
-        <ActivityIndicator size="large" color="#e71515ff" />
-      </View>
-    );
-  }
 
   const renderHeader = () => {
     if (!headerData.showHeader) return null;
@@ -165,6 +135,8 @@ function LayoutContent() {
     switch (headerData.headerType) {
       case 'dashboard':
         return <DashboardHeader />;
+      case 'profile':
+        return <ProfileHeader />;
       case 'default':
         return <Header title={headerData.title} subtitle={headerData.subtitle} />;
       case 'none':
@@ -176,7 +148,13 @@ function LayoutContent() {
   return (
     <View style={styles.container}>
       {/* ✅ Sticky Header */}
-      <View style={styles.stickyHeader}>
+      <View style={[
+        styles.stickyHeader,
+        { 
+          opacity: headerData.showHeader ? 1 : 0,
+          height: headerData.showHeader ? (headerData.headerType === 'dashboard' ? 160 : 110) : 0,
+        }
+      ]}>
         {renderHeader()}
       </View>
       
@@ -185,16 +163,15 @@ function LayoutContent() {
         <Stack
           screenOptions={{
             headerShown: false,
-            animation: 'fade_from_bottom',
+            animationDuration: 300,
+            animation: 'none',
             gestureEnabled: true,
-            presentation: 'card',
           }}
         >
           <Stack.Screen name="index" />
           <Stack.Screen name="welcome" />
           <Stack.Screen name="login" />
           <Stack.Screen name="response" />
-          <Stack.Screen name="(tabs)" />
           <Stack.Screen name="billing" />
           <Stack.Screen name="dashboard" />
           <Stack.Screen name="history" />
@@ -213,23 +190,24 @@ function LayoutContent() {
 }
 
 export default function RootLayout() {
-  const [fontsLoaded, fontError] = useFonts({
-    'NunitoSans-ExtraLight': NunitoSans_200ExtraLight,
-    'NunitoSans-Light': NunitoSans_300Light,
-    'NunitoSans-Regular': NunitoSans_400Regular,
-    'NunitoSans-SemiBold': NunitoSans_600SemiBold,
-    'NunitoSans-Bold': NunitoSans_700Bold,
-    'NunitoSans-ExtraBold': NunitoSans_800ExtraBold,
-    'NunitoSans-Black': NunitoSans_900Black,
+  const [fontsLoaded] = useFonts({
+    NunitoSans_200ExtraLight,
+    NunitoSans_300Light,
+    NunitoSans_400Regular,
+    NunitoSans_600SemiBold,
+    NunitoSans_700Bold,
+    NunitoSans_800ExtraBold,
+    NunitoSans_900Black,
   });
 
+  // Hide splash screen when fonts are loaded
   useEffect(() => {
-    if (fontsLoaded || fontError) {
+    if (fontsLoaded) {
       SplashScreen.hideAsync();
     }
-  }, [fontsLoaded, fontError]);
+  }, [fontsLoaded]);
 
-  if (!fontsLoaded && !fontError) {
+  if (!fontsLoaded) {
     return null;
   }
 
@@ -244,7 +222,10 @@ export default function RootLayout() {
         persistor={persistor}
       >
         <SafeAreaProvider>
-          <LayoutContent />
+          {/* ✅ Use AuthChecker similar to provider app */}
+          <AuthChecker>
+            <LayoutContent />
+          </AuthChecker>
         </SafeAreaProvider>
       </PersistGate>
     </Provider>
@@ -257,10 +238,16 @@ const styles = StyleSheet.create({
     backgroundColor: '#f5f7fa',
   },
   stickyHeader: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
     zIndex: 1000,
     elevation: 1000,
+    backgroundColor: 'transparent',
   },
   content: {
     flex: 1,
+    marginTop: 0,
   },
 });

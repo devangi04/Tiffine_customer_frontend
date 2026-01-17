@@ -158,14 +158,17 @@ const TiffinResponseScreen = () => {
     }));
   };
 
- if (menuLoading) {
-  return (
-    <DashboardLoading 
-      title="Loading today's menu..."
-      subtitle="Getting your response options ready"
-    />
-  );
-}
+  if (menuLoading) {
+    return (
+      <DashboardLoading 
+        title="Loading today's menu..."
+        subtitle="Getting your response options ready"
+      />
+    );
+  }
+
+  // Check if menu is available
+  const isMenuAvailable = todaysMenu.length > 0;
 
   return (
     <View style={styles.container}>
@@ -175,224 +178,217 @@ const TiffinResponseScreen = () => {
         contentContainerStyle={styles.scrollContentContainer}
         showsVerticalScrollIndicator={false}
       >
-        {/* Response Section */}
-        <View style={styles.responseSection}>
-          <View style={styles.responseHeader}>
-            <Text style={styles.responseTitle}>
-              Will you have {menuMealType} tiffin today?
-            </Text>
-            {/* Show meal type badge */}
-            {/* <View style={[
-              styles.mealTypeBadge,
-              menuMealType === 'lunch' ? styles.lunchBadge : styles.dinnerBadge
-            ]}>
-              <Text style={styles.mealTypeBadgeText}>
-                {menuMealType.charAt(0).toUpperCase() + menuMealType.slice(1)} Menu
+        {/* Only show response section if menu is available */}
+        {isMenuAvailable && (
+          <View style={styles.responseSection}>
+            <View style={styles.responseHeader}>
+              <Text weight="bold" style={styles.responseTitle}>
+                Will you have {menuMealType} tiffin today?
               </Text>
-            </View> */}
-          </View>
-
-          {/* Conditional Rendering: Show response buttons OR response card */}
-          {!hasRespondedForCurrentMeal ? (
-            /* Response Buttons - Show when no response made */
-            <View style={styles.compactResponseContainer}>
-              <TouchableOpacity
-                style={[
-                  styles.compactResponseButton,
-                  styles.compactYesButton,
-                  !canRespond && styles.responseButtonDisabled
-                ]}
-                onPress={() => handleResponse('yes')}
-                disabled={responseLoading || !canRespond}
-                activeOpacity={0.8}
-              >
-               {responseLoading && selectedResponse[menuMealType] === 'yes' ? (
-  <DashboardInlineLoading title="Sending..." />
-) : (
-  <>
-    <CheckCircle 
-      size={22} 
-      color={!canRespond ? '#9CA3AF' : '#10B981'} 
-    />
-    <Text style={[
-      styles.compactButtonText,
-      !canRespond && styles.buttonTextDisabled
-    ]}>
-      Yes
-    </Text>
-  </>
-)}
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[
-                  styles.compactResponseButton,
-                  styles.compactNoButton,
-                  !canRespond && styles.responseButtonDisabled
-                ]}
-                onPress={() => handleResponse('no')}
-                disabled={responseLoading || !canRespond}
-                activeOpacity={0.8}
-              >
-                {responseLoading && selectedResponse[menuMealType] === 'no' ? (
-                  <ActivityIndicator color="#fff" size="small" />
-                ) : (
-                  <>
-                    <XCircle 
-                      size={22} 
-                      color={!canRespond ? '#9CA3AF' : '#EF4444'} 
-                    />
-                    <Text style={[
-                      styles.compactButtonText,
-                      !canRespond && styles.buttonTextDisabled
-                    ]}>
-                      No
-                    </Text>
-                  </>
-                )}
-              </TouchableOpacity>
             </View>
-          ) : (
-            /* Response Card - Show after response is made */
-            <View style={styles.responseCardContainer}>
-              <View style={[
-                styles.historyCard,
-                selectedResponse[menuMealType] === 'yes' 
-                  ? styles.responseCardYes 
-                  : styles.responseCardNo
-              ]}>
-                <View style={styles.historyHeader}>
-                  <View style={styles.historyTitleContainer}>
-                    {selectedResponse[menuMealType] === 'yes' ? (
-                      <CheckCircle size={16} color="#10B981" />
-                    ) : (
-                      <XCircle size={16} color="#EF4444" />
+
+            {/* Conditional Rendering: Show response buttons OR response card */}
+            {!hasRespondedForCurrentMeal ? (
+              /* Response Buttons - Show when no response made and menu is available */
+              <View style={styles.compactResponseContainer}>
+                <TouchableOpacity
+                  style={[
+                    styles.compactResponseButton,
+                    styles.compactYesButton,
+                    (!canRespond || !isMenuAvailable) && styles.responseButtonDisabled
+                  ]}
+                  onPress={() => handleResponse('yes')}
+                  disabled={responseLoading || !canRespond || !isMenuAvailable}
+                  activeOpacity={0.8}
+                >
+                  {responseLoading && selectedResponse[menuMealType] === 'yes' ? (
+                    <DashboardInlineLoading title="Sending..." />
+                  ) : (
+                    <>
+                      <CheckCircle 
+                        size={22} 
+                        color={!canRespond || !isMenuAvailable ? '#9CA3AF' : '#10B981'} 
+                      />
+                      <Text weight="bold" style={[
+                        styles.compactButtonText,
+                        (!canRespond || !isMenuAvailable) && styles.buttonTextDisabled
+                      ]}>
+                        Yes
+                      </Text>
+                    </>
+                  )}
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[
+                    styles.compactResponseButton,
+                    styles.compactNoButton,
+                    (!canRespond || !isMenuAvailable) && styles.responseButtonDisabled
+                  ]}
+                  onPress={() => handleResponse('no')}
+                  disabled={responseLoading || !canRespond || !isMenuAvailable}
+                  activeOpacity={0.8}
+                >
+                  {responseLoading && selectedResponse[menuMealType] === 'no' ? (
+                    <ActivityIndicator color="#fff" size="small" />
+                  ) : (
+                    <>
+                      <XCircle 
+                        size={22} 
+                        color={!canRespond || !isMenuAvailable ? '#9CA3AF' : '#EF4444'} 
+                      />
+                      <Text weight="bold" style={[
+                        styles.compactButtonText,
+                        (!canRespond || !isMenuAvailable) && styles.buttonTextDisabled
+                      ]}>
+                        No
+                      </Text>
+                    </>
+                  )}
+                </TouchableOpacity>
+              </View>
+            ) : (
+              /* Response Card - Show after response is made */
+              <View style={styles.responseCardContainer}>
+                <View style={[
+                  styles.historyCard,
+                  selectedResponse[menuMealType] === 'yes' 
+                    ? styles.responseCardYes 
+                    : styles.responseCardNo
+                ]}>
+                  <View style={styles.historyHeader}>
+                    <View style={styles.historyTitleContainer}>
+                      {selectedResponse[menuMealType] === 'yes' ? (
+                        <CheckCircle size={16} color="#10B981" />
+                      ) : (
+                        <XCircle size={16} color="#EF4444" />
+                      )}
+                      <Text weight="bold" style={styles.historyTitle}>
+                        {menuMealType.charAt(0).toUpperCase() + menuMealType.slice(1)} Response
+                      </Text>
+                    </View>
+                    
+                    {/* Edit Button - Only show when responses are allowed and menu is available */}
+                    {canRespond && isMenuAvailable && (
+                      <TouchableOpacity
+                        onPress={handleEditResponse}
+                        style={styles.editButton}
+                      >
+                        <Edit3 size={16} color="#f9f8f8ff" />
+                        <Text weight="bold" style={styles.editButtonText}>Edit</Text>
+                      </TouchableOpacity>
                     )}
-                    <Text style={styles.historyTitle}>
-                      {menuMealType.charAt(0).toUpperCase() + menuMealType.slice(1)} Response
-                    </Text>
                   </View>
                   
-                  {/* Edit Button - Only show when responses are allowed */}
-                  {canRespond && (
-                    <TouchableOpacity
-                      onPress={handleEditResponse}
-                      style={styles.editButton}
-                    >
-                      <Edit3 size={16} color="#f9f8f8ff" />
-                      <Text style={styles.editButtonText}>Edit</Text>
-                    </TouchableOpacity>
-                  )}
-                </View>
-                
-                <View style={styles.historyStatus}>
-                  <Text style={[
-                    styles.historyStatusText,
-                    selectedResponse[menuMealType] === 'yes' ? styles.historyStatusYes : styles.historyStatusNo
-                  ]}>
-                    {selectedResponse[menuMealType] === 'yes' ? 'Enjoy your meal! 🍽️' : 'Skipping this meal'}
-                  </Text>
-                  <Text style={styles.historyText}>
-                    You've chosen {selectedResponse[menuMealType]} for {menuMealType}. 
-                    {canRespond ? ' Tap the edit icon to change your response.' : ' Response has been saved.'}
-                  </Text>
+                  <View style={styles.historyStatus}>
+                    <Text weight="bold" style={[
+                      styles.historyStatusText,
+                      selectedResponse[menuMealType] === 'yes' ? styles.historyStatusYes : styles.historyStatusNo
+                    ]}>
+                      {selectedResponse[menuMealType] === 'yes' ? 'Enjoy your meal! 🍽️' : 'Skipping this meal'}
+                    </Text>
+                    <Text weight="bold" style={styles.historyText}>
+                      You've chosen {selectedResponse[menuMealType]} for {menuMealType}. 
+                      {canRespond && isMenuAvailable ? ' Tap the edit icon to change your response.' : ' Response has been saved.'}
+                    </Text>
+                  </View>
                 </View>
               </View>
-            </View>
-          )}
+            )}
 
-          {/* Timer Status */}
-          {canRespond ? (
-            <View style={styles.infoBanner}>
-              <Text style={styles.infoIcon}>⏰</Text>
-              <Text style={styles.infoText}>
-                Time remaining: {formattedTime}
-              </Text>
-            </View>
-          ) : (
-            <View style={styles.expiredBanner}>
-              <Text style={styles.expiredIcon}>⏰</Text>
-              <Text style={styles.expiredText}>
-                {reason || "Response time for this meal has ended."}
-              </Text>
-            </View>
-          )}
-        </View>
+            {/* Timer Status - Only show if menu is available */}
+            {isMenuAvailable && (
+              canRespond ? (
+                <View style={styles.infoBanner}>
+                  <Text weight="bold" style={styles.infoIcon}>⏰</Text>
+                  <Text weight="bold" style={styles.infoText}>
+                    Time remaining: {formattedTime}
+                  </Text>
+                </View>
+              ) : (
+                <View style={styles.expiredBanner}>
+                  <Text weight="bold" style={styles.expiredIcon}>⏰</Text>
+                  <Text weight="bold" style={styles.expiredText}>
+                    {reason || "Response time for this meal has ended."}
+                  </Text>
+                </View>
+              )
+            )}
+          </View>
+        )}
 
-        {todaysMenu.length === 0 ? (
+        {/* Menu Display Section */}
+        {!isMenuAvailable ? (
           <View style={styles.emptyState}>
             <View style={styles.emptyIconContainer}>
-              <Text style={styles.emptyIcon}>🍱</Text>
+              <Text weight="bold" style={styles.emptyIcon}>🍱</Text>
             </View>
-            <Text style={styles.emptyTitle}>No Menu Yet</Text>
-            <Text style={styles.emptyText}>
+            <Text weight="bold" style={styles.emptyTitle}>No Menu Yet</Text>
+            <Text weight="bold" style={styles.emptyText}>
               The chef is still preparing today's {menuMealType} menu. Check back soon!
             </Text>
           </View>
         ) : (
-          <>
-            {/* Single Big Menu Card with Live Badge */}
-            <View style={styles.menuCardContainer}>
-              {canRespond && (
-                <View style={styles.liveBadgeContainer}>
-                  <View style={styles.liveBadge}>
-                    <View style={styles.liveDot} />
-                    <Text style={styles.liveText}>LIVE • {formattedTime}</Text>
-                  </View>
+          <View style={styles.menuCardContainer}>
+            {canRespond && (
+              <View style={styles.liveBadgeContainer}>
+                <View style={styles.liveBadge}>
+                  <View style={styles.liveDot} />
+                  <Text weight="bold" style={styles.liveText}>LIVE • {formattedTime}</Text>
                 </View>
-              )}
-
-              {!canRespond && (
-                <View style={styles.expiredBadgeContainer}>
-                  <View style={styles.expiredBadge}>
-                    <Text style={styles.expiredBadgeText}>RESPONSES CLOSED</Text>
-                  </View>
-                </View>
-              )}
-              
-              <View style={styles.menuCard}>
-                <View style={styles.menuHeader}>
-                  <View style={styles.menuTitleContainer}>
-                    <Text style={styles.menuName}>Today's {menuMealType.charAt(0).toUpperCase() + menuMealType.slice(1)} Menu</Text>
-                    <Text style={styles.menuDate}>
-                      {dayjs().format('dddd, MMMM D')}
-                    </Text>
-                  </View>
-                </View>
-                
-                <View style={styles.menuItemsContainer}>
-                  {todaysMenu.map((category, index) => (
-                    <View key={category.categoryId || index}>
-                      <View style={styles.menuItemRow}>
-                        <Text style={styles.menuItemCategory}>
-                          {category.categoryName.toUpperCase()}:
-                        </Text>
-                        <View style={styles.dishContainer}>
-                          <Text style={styles.dishNames} numberOfLines={3}>
-                            {category.dishes
-                              .map(dish => dish.description ? `${dish.dishName} (${dish.description})` : dish.dishName)
-                              .join(', ')}
-                          </Text>
-                        </View>
-                      </View>
-
-                      {index < todaysMenu.length - 1 && (
-                        <View style={styles.menuItemDivider} />
-                      )}
-                    </View>
-                  ))}
-                </View>
-
-                {todaysMenu.some(category => category.dishes.some(dish => dish.description)) && (
-                  <View style={styles.specialNotes}>
-                    <Text style={styles.specialNotesText}>
-                      📝 Includes special preparations and fresh ingredients
-                    </Text>
-                  </View>
-                )}
               </View>
+            )}
+
+            {!canRespond && (
+              <View style={styles.expiredBadgeContainer}>
+                <View style={styles.expiredBadge}>
+                  <Text weight="bold" style={styles.expiredBadgeText}>RESPONSES CLOSED</Text>
+                </View>
+              </View>
+            )}
+            
+            <View style={styles.menuCard}>
+              <View style={styles.menuHeader}>
+                <View style={styles.menuTitleContainer}>
+                  <Text weight="bold" style={styles.menuName}>Today's {menuMealType.charAt(0).toUpperCase() + menuMealType.slice(1)} Menu</Text>
+                  <Text weight="bold" style={styles.menuDate}>
+                    {dayjs().format('dddd, MMMM D')}
+                  </Text>
+                </View>
+              </View>
+              
+              <View style={styles.menuItemsContainer}>
+                {todaysMenu.map((category, index) => (
+                  <View key={category.categoryId || index}>
+                    <View style={styles.menuItemRow}>
+                      <Text weight="bold" style={styles.menuItemCategory}>
+                        {category.categoryName.toUpperCase()}:
+                      </Text>
+                      <View style={styles.dishContainer}>
+                        <Text weight="bold" style={styles.dishNames} numberOfLines={3}>
+                          {category.dishes
+                            .map(dish => dish.description ? `${dish.dishName} (${dish.description})` : dish.dishName)
+                            .join(', ')}
+                        </Text>
+                      </View>
+                    </View>
+
+                    {index < todaysMenu.length - 1 && (
+                      <View style={styles.menuItemDivider} />
+                    )}
+                  </View>
+                ))}
+              </View>
+
+              {todaysMenu.some(category => category.dishes.some(dish => dish.description)) && (
+                <View style={styles.specialNotes}>
+                  <Text style={styles.specialNotesText}>
+                    📝 Includes special preparations and fresh ingredients
+                  </Text>
+                </View>
+              )}
             </View>
-          </>
+          </View>
         )}
 
         {menuError && (
@@ -430,54 +426,10 @@ const styles = StyleSheet.create({
   },
   scrollContentContainer: {
     padding: 16,
-    paddingTop: 20,
+    paddingTop: 150,
     paddingBottom: 100,
   },
-  // Response Card Container
-  responseCardContainer: {
-    marginBottom: 16,
-  },
-  responseCardYes: {
-    borderLeftColor: '#10B981',
-  },
-  responseCardNo: {
-    borderLeftColor: '#EF4444',
-  },
-  editButton: {
-    flexDirection: 'row',
-    borderTopLeftRadius: 20, 
-    borderBottomLeftRadius:20,
-    alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    backgroundColor: '#ec1515ff',
-    gap: 4,
-  },
-  editButtonText: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: '#fbf9f9ff',
-  },
-  mealTypeBadge: {
-    paddingHorizontal: 12,
-    paddingVertical: 4,
-    borderRadius: 12,
-    marginTop: 8,
-    alignSelf: 'center',
-  },
-  lunchBadge: {
-    backgroundColor: '#F59E0B',
-  },
-  dinnerBadge: {
-    backgroundColor: '#8B5CF6',
-  },
-  mealTypeBadgeText: {
-    color: '#fff',
-    fontSize: 12,
-    fontWeight: '600',
-    textTransform: 'capitalize',
-  },
-  // Rest of your existing styles remain the same
+  // Response Section
   responseSection: {
     backgroundColor: '#fff',
     borderRadius: 20,
@@ -594,6 +546,77 @@ const styles = StyleSheet.create({
     lineHeight: 18,
     fontWeight: '500',
   },
+  // Response Card
+  responseCardContainer: {
+    marginBottom: 16,
+  },
+  historyCard: {
+    backgroundColor: '#fff',
+    padding: 18,
+    borderRadius: 16,
+    borderLeftWidth: 4,
+    borderLeftColor: '#10B981',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 2,
+  },
+  responseCardYes: {
+    borderLeftColor: '#10B981',
+  },
+  responseCardNo: {
+    borderLeftColor: '#EF4444',
+  },
+  historyHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 10,
+  },
+  historyTitleContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  historyTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#1F2937',
+  },
+  editButton: {
+    flexDirection: 'row',
+    borderTopLeftRadius: 20, 
+    borderBottomLeftRadius:20,
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    backgroundColor: '#ec1515ff',
+    gap: 4,
+  },
+  editButtonText: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: '#fbf9f9ff',
+  },
+  historyStatus: {
+    gap: 2,
+  },
+  historyStatusText: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  historyStatusYes: {
+    color: '#10B981',
+  },
+  historyStatusNo: {
+    color: '#EF4444',
+  },
+  historyText: {
+    fontSize: 13,
+    color: '#6B7280',
+  },
+  // Menu Card
   menuCardContainer: {
     marginBottom: 20,
     position: 'relative',
@@ -733,56 +756,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: '#64748B',
     fontStyle: 'italic',
-  },
-  historyCard: {
-    backgroundColor: '#fff',
-    padding: 18,
-    borderRadius: 16,
-    borderLeftWidth: 4,
-    borderLeftColor: '#10B981',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 8,
-    elevation: 2,
-  },
-  historyHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 10,
-  },
-  historyTitleContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  historyTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#1F2937',
-  },
-  historyTime: {
-    fontSize: 13,
-    color: '#6B7280',
-    fontWeight: '600',
-  },
-  historyStatus: {
-    gap: 2,
-  },
-  historyStatusText: {
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  historyStatusYes: {
-    color: '#10B981',
-  },
-  historyStatusNo: {
-    color: '#EF4444',
-  },
-  historyText: {
-    fontSize: 13,
-    color: '#6B7280',
   },
   errorBanner: {
     flexDirection: 'row',
